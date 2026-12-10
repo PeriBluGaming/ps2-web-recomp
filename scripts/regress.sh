@@ -23,7 +23,7 @@ elf_of() {
   elf=$(ls "$dir/patched/"* 2>/dev/null | head -1)
   [ -n "$elf" ] || elf="$dir/core.elf"
   if [ ! -f "$elf" ]; then
-    boot=$(sed -n 's/^BOOT2 *= *//p' "$dir/disc/SYSTEM.CNF" | tr -d '\r')
+    boot=$(sed -n 's/^BOOT2[[:space:]]*=[[:space:]]*//p' "$dir/disc/SYSTEM.CNF" | tr -d '\r')
     name=${boot#*\\}
     elf="$dir/disc/${name%;*}"
   fi

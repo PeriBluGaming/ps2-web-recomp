@@ -138,6 +138,21 @@ def modules(image, destination):
     print('%d relocatable modules extracted to %s' % (len(found), destination))
 
 
+def boot_line(text):
+    """The BOOT2 value of a SYSTEM.CNF: any spaces or tabs may surround the '='."""
+    for line in text.splitlines():
+        key, equals, value = line.partition('=')
+        if equals and key.strip().upper() == 'BOOT2':
+            return value.strip()
+    return None
+
+
+def boot_program(boot):
+    """The file a BOOT2 value names, without device and version: cdrom0:\\SLUS_123.45;1 -> SLUS_123.45"""
+    program = boot.split(':', 1)[-1].lstrip('\\/')
+    return program.split(';', 1)[0]
+
+
 def open_source(source):
     lower = source.lower()
     if lower.endswith('.zip'):
@@ -175,7 +190,7 @@ def to_iso(source, target):
 
 def main():
     parser = argparse.ArgumentParser(description='Read files from PS2 CD and DVD images, including both layers of a DVD9.')
-    parser.add_argument('command', choices=['info', 'list', 'extract', 'modules', 'iso'])
+    parser.add_argument('command', choices=['info', 'list', 'extract', 'modules', 'iso', 'boot', 'program'])
     parser.add_argument('image')
     parser.add_argument('destination', nargs='?')
     parser.add_argument('patterns', nargs='*', help='paths or globs to extract, everything below --limit if omitted')
@@ -185,6 +200,14 @@ def main():
         if not args.destination:
             parser.error('iso needs the .iso file to write')
         to_iso(args.image, args.destination)
+        return
+    if args.command in ('boot', 'program'):
+        # here the image argument is an extracted SYSTEM.CNF
+        with open(args.image, 'rb') as cnf:
+            boot = boot_line(cnf.read().decode('ascii', 'replace'))
+        if not boot:
+            sys.exit('SYSTEM.CNF names no BOOT2 program')
+        print(boot if args.command == 'boot' else boot_program(boot))
         return
     image = Image(args.image)
     if args.command == 'info':
