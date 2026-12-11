@@ -3,26 +3,70 @@
 // The only place that calls recomp-ui. Its C API has no version of its own and changes between
 // commits (third_party/recomp-ui/VENDORED.md names the pinned one), so the rest of ps2ui talks to
 // this small interface instead.
+//
+// Two kinds of menu come from the same recomp-ui components, so they look and behave alike: the
+// in-game menu (recomp-ui's standard catalogue plus a few rows of our own) and menus built only
+// from our own rows, such as the main menu shown before a game starts.
+
+#include <cstddef>
 
 namespace ps2ui::recomp {
 
 enum class Input { toggle, back, up, down, left, right, accept };
 
+enum class RowKind {
+    action,  // runs when accepted
+    info,    // a label with a value (read-only text)
+};
+
+// Strings must outlive the menu; they may change between frames (the menu reads them each frame).
+struct Row {
+    const char *key;
+    const char *section;
+    const char *label;
+    const char *description;
+    RowKind kind;
+};
+
+struct Hooks {
+    void *context = nullptr;
+    bool (*enabled)(void *context, const char *key) = nullptr;            // default: enabled
+    bool (*value)(void *context, const char *key, char *out, std::size_t size) = nullptr;  // info rows
+    bool (*action)(void *context, const char *key) = nullptr;              // true: done
+    void (*visibility)(void *context, bool open) = nullptr;                // opened / closed
+};
+
+struct Menu;
+
 struct MenuText {
     const char *title;
     const char *subtitle;
+    const char *theme;  // recomp-ui theme name; nullptr: ps2
 };
 
-// on_visibility runs whenever the menu opens (true) or closes (false), on the thread that drives it.
-bool create_menu(const MenuText &text, void (*on_visibility)(bool open));
-void destroy_menu();
-bool menu_open();
-void open_menu();
-void close_menu();
+// A menu of our own rows only. Sections appear in the order of their first row.
+Menu *create_menu(const MenuText &text, const Row *rows, std::size_t count, const Hooks &hooks);
+// The in-game menu: recomp-ui's standard rows (resume, volume, backdrop, return to the main menu,
+// quit) plus `extra` rows. Actions other than resume go to hooks.action with the standard keys
+// (key_return_to_menu, key_quit) or the extra rows' keys.
+Menu *create_game_menu(const MenuText &text, const Row *extra, std::size_t count, const Hooks &hooks);
+void destroy(Menu *menu);
+
+bool is_open(const Menu *menu);
+void open(Menu *menu);
+void close(Menu *menu);
 // True when the menu took the input.
-bool menu_input(Input input, bool pressed, bool repeat);
+bool input(Menu *menu, Input input, bool pressed, bool repeat);
 // Inside an active ImGui frame.
-void draw_menu();
+void draw(Menu *menu);
+void set_status(Menu *menu, const char *text);
+// A second press of the same row within a few seconds returns true (recomp-ui's confirmation).
+bool confirm(Menu *menu, const char *key, const char *prompt);
+void set_toast(Menu *menu, const char *title, const char *body);
+
+extern const char *const key_return_to_menu;
+extern const char *const key_quit;
+
 const char *pinned_commit();
 
 }

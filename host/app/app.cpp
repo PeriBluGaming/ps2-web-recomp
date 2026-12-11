@@ -1,0 +1,303 @@
+#include "app.hpp"
+
+#include "config.hpp"
+#include "manifest.hpp"
+#include "paths.hpp"
+#include "relaunch.hpp"
+
+#include "../window.hpp"
+
+#include "ps2/disc_check.hpp"
+#include "ps2/files.hpp"
+#include "ps2/system.hpp"
+#include "ps2ui/ps2ui.hpp"
+
+#include <SDL.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#ifndef PS2_VERSION
+#define PS2_VERSION "unknown"
+#endif
+
+namespace app {
+
+namespace {
+
+namespace dc = ps2::disc_check;
+
+struct App {
+    Manifest manifest;
+    Storage storage;
+    Config config;
+    ConfigLoad config_load;
+    std::string disc_path;  // the selection the menu shows
+    dc::Report report;
+    std::vector<std::string> notices;  // things the player should know (configuration, storage)
+};
+
+std::string file_name(const std::string &path) {
+    const std::string name = ps2::files::utf8(ps2::files::native(path).filename());
+    return name.empty() ? path : name;
+}
+
+std::string parent_folder(const std::string &path) {
+    if (path.empty()) return {};
+    std::error_code ec;
+    const std::filesystem::path parent = ps2::files::native(path).parent_path();
+    return std::filesystem::is_directory(parent, ec) ? ps2::files::utf8(parent) : std::string();
+}
+
+// Why Start game cannot be used, or empty when it can.
+std::string start_problem(const App &a) {
+    if (!a.manifest.boot_from_disc) return "This build starts only from the command line: its boot program is not the disc's own.";
+    if (a.manifest.programs.empty()) return "This build lists no program to check a disc image against. Start it from the command line.";
+    if (!a.storage.writable) return "Cannot save: " + a.storage.error;
+    if (a.disc_path.empty()) return "Choose the game's disc image first.";
+    if (a.report.result != dc::Result::ok) return "The disc image cannot be used. Choose another one.";
+    return {};
+}
+
+void refresh(App &a) {
+    ps2ui::MainMenuState s;
+    s.native_dialog = ps2ui::native_dialog_available();
+    s.disc_name = a.disc_path.empty() ? "none" : file_name(a.disc_path);
+    if (a.disc_path.empty()) {
+        s.disc_message = "No disc image chosen yet. Choose the game's disc image (.iso) or drop it onto this window.";
+    } else {
+        s.disc_message = dc::describe(a.report, a.manifest.programs) + "\n" + a.disc_path;
+    }
+    s.start_hint = start_problem(a);
+    s.can_play = s.start_hint.empty();
+    ps2ui::update_main_menu(s);
+}
+
+bool save(App &a) {
+    if (!a.storage.writable || !a.config_load.writable) return false;
+    const WindowState w = window_state();
+    if (w.width > 0 && w.height > 0) {
+        a.config.window_width = w.width;
+        a.config.window_height = w.height;
+    }
+    a.config.fullscreen = w.fullscreen;
+    std::string error;
+    if (!save_config(a.storage.config_file, a.manifest.game_id, a.config, error)) {
+        std::fprintf(stderr, "[app] configuration not saved: %s\n", error.c_str());
+        return false;
+    }
+    std::fprintf(stderr, "[app] configuration saved: %s\n", a.storage.config_file.c_str());
+    return true;
+}
+
+// A disc image the player chose (dialog, typed path, dropped file). A good one becomes the selection
+// and is saved; a bad one is explained, and a good earlier selection stays.
+void choose(App &a, const std::string &path) {
+    if (path.empty()) return;
+    dc::Report r = dc::inspect(path, a.manifest.programs);
+    std::fprintf(stderr, "[app] disc image %s: %s\n", path.c_str(), dc::describe(r, a.manifest.programs).c_str());
+    if (r.result != dc::Result::ok && a.report.result == dc::Result::ok && !a.disc_path.empty()) {
+        ps2ui::notify("This disc image cannot be used", dc::describe(r, a.manifest.programs) + "\nThe previous disc image stays selected.", 9000);
+        return;
+    }
+    a.disc_path = path;
+    a.report = std::move(r);
+    if (a.report.result == dc::Result::ok) {
+        a.config.disc_path = path;
+        save(a);
+    } else {
+        ps2ui::notify("This disc image cannot be used", dc::describe(a.report, a.manifest.programs), 9000);
+    }
+    refresh(a);
+}
+
+void browse(App &a) {
+    std::string path, error;
+    switch (ps2ui::choose_disc_image(parent_folder(a.disc_path), path, error)) {
+    case ps2ui::DialogResult::chosen: choose(a, path); break;
+    case ps2ui::DialogResult::cancelled: break;  // the selection stays as it was
+    case ps2ui::DialogResult::failed:
+        ps2ui::notify("The file dialog is not available", error + "\nEnter the path instead, or drop the file onto the window.", 9000);
+        ps2ui::open_path_entry(a.disc_path);
+        break;
+    }
+}
+
+std::string memcard_path(const App &a) {
+    const std::filesystem::path card = ps2::files::native(a.config.memcard_slot1);
+    if (card.is_absolute()) return a.config.memcard_slot1;
+    return ps2::files::utf8(ps2::files::native(a.storage.memcard_dir) / card);
+}
+
+void message_box(const std::string &title, const std::string &text) {
+    std::fprintf(stderr, "[app] %s: %s\n", title.c_str(), text.c_str());
+#ifdef PS2_TEST_HOOKS
+    if (std::getenv("PS2_MENU_TEST")) return;  // automated tests: the log line is enough, nobody clicks
+#endif
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr);
+}
+
+#ifdef PS2_TEST_HOOKS
+// PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>: starts the game from the main menu after <menu ms>,
+// the window host returns to the main menu after <game ms>, <cycles> times; then it quits.
+// PS2_MENU_TEST_DONE counts the cycles across the restarts. PS2_MENU_TEST_CHOOSE=<path> chooses a
+// disc image at the start the way the file dialog, drag and drop or the path field do. When Play is
+// refused, the test quits instead of trying again.
+struct MenuTest {
+    int menu_ms = 0, game_ms = 0, cycles = 0, done = 0;
+    std::string choose;
+    std::uint64_t start = 0;
+    bool on = false;
+    void parse() {
+        const char *spec = std::getenv("PS2_MENU_TEST");
+        on = spec && std::sscanf(spec, "%d,%d,%d", &menu_ms, &game_ms, &cycles) == 3;
+        if (const char *d = std::getenv("PS2_MENU_TEST_DONE")) done = std::atoi(d);
+        if (const char *c = std::getenv("PS2_MENU_TEST_CHOOSE")) choose = c;
+        start = SDL_GetTicks64();
+    }
+    ps2ui::Action step() const {
+        if (!on || SDL_GetTicks64() - start < static_cast<std::uint64_t>(menu_ms)) return ps2ui::Action::none;
+        return done < cycles ? ps2ui::Action::play : ps2ui::Action::quit;
+    }
+};
+#endif
+
+}
+
+int run_main_menu() {
+    App a;
+    a.manifest = load_manifest();
+    a.storage = find_storage(a.manifest.game_id);
+    std::fprintf(stderr, "[app] %s (%s), %s storage: %s\n", a.manifest.title.c_str(), a.manifest.game_id.c_str(), a.storage.portable ? "portable" : "standard",
+                 a.storage.config_dir.c_str());
+    if (!a.storage.writable) a.notices.push_back(a.storage.error);
+    if (!a.storage.config_file.empty() && a.storage.writable) {
+        a.config_load = load_config(a.storage.config_file, a.manifest.game_id, a.config);
+        if (!a.config_load.notice.empty()) a.notices.push_back(a.config_load.notice);
+    }
+    if (!open_window(a.config.fullscreen, a.config.window_width, a.config.window_height)) return 1;
+    if (!start_window() || !ps2ui::active()) {
+        message_box(a.manifest.title, "The main menu needs WebGPU (Vulkan, Direct3D 12 or Metal), which is not available here. "
+                                      "The game can still be started from the command line.");
+        close_window();
+        return 1;
+    }
+    set_window_title(a.manifest.title);
+
+    ps2ui::AppInfo info;
+    info.title = a.manifest.title;
+    info.subtitle = a.manifest.subtitle;
+    info.game_id = a.manifest.game_id;
+    if (!a.manifest.programs.empty()) info.region = dc::region_of(a.manifest.programs[0].serial);
+    info.version = PS2_VERSION;
+    info.theme = a.manifest.theme;
+    info.storage = std::string(a.storage.portable ? "Portable mode: " : "User folder: ") + a.storage.config_dir;
+    ps2ui::set_app_info(info);
+    ps2ui::show_main_menu();
+
+    if (!a.config.disc_path.empty()) {
+        a.disc_path = a.config.disc_path;
+        a.report = dc::inspect(a.disc_path, a.manifest.programs);
+        std::fprintf(stderr, "[app] disc image from the configuration %s: %s\n", a.disc_path.c_str(), dc::describe(a.report, a.manifest.programs).c_str());
+    }
+    refresh(a);
+    if (!a.notices.empty()) {
+        std::string body;
+        for (const std::string &n : a.notices) {
+            std::fprintf(stderr, "[app] notice: %s\n", n.c_str());
+            body += (body.empty() ? "" : "\n") + n;
+        }
+        ps2ui::notify("Please note", body, 12000);
+    }
+
+#ifdef PS2_TEST_HOOKS
+    MenuTest test;
+    test.parse();
+    if (test.on && !test.choose.empty()) choose(a, test.choose);
+#endif
+    bool play = false;
+    while (!play && menu_frame()) {
+        if (std::string dropped = take_dropped_file(); !dropped.empty()) choose(a, dropped);
+        ps2ui::Action action = ps2ui::take_action();
+#ifdef PS2_TEST_HOOKS
+        if (action == ps2ui::Action::none) action = test.step();
+#endif
+        switch (action) {
+        case ps2ui::Action::play: {
+            const std::string problem = start_problem(a);
+            play = problem.empty();
+            if (!play) std::fprintf(stderr, "[app] cannot start: %s\n", problem.c_str());
+#ifdef PS2_TEST_HOOKS
+            if (!play && test.on) {
+                save(a);
+                close_window();
+                std::fprintf(stderr, "[app] menu test: quit after the refused start\n");
+                return 0;
+            }
+#endif
+            break;
+        }
+        case ps2ui::Action::browse: browse(a); break;
+        case ps2ui::Action::enter_path: choose(a, ps2ui::take_path()); break;
+        case ps2ui::Action::quit:
+            save(a);
+            close_window();
+            std::fprintf(stderr, "[app] quit from the main menu\n");
+            return 0;
+        default: break;
+        }
+    }
+    if (!play) {  // the window was closed
+        save(a);
+        close_window();
+        std::fprintf(stderr, "[app] window closed in the main menu\n");
+        return 0;
+    }
+
+    // ---- the game, in the same window and on the same device
+    save(a);
+    ps2::g_options.disc_path = a.disc_path;
+    ps2::g_options.memcard_path = memcard_path(a);
+    // code the translation lacks runs in the interpreter instead of stopping the game; nothing is
+    // written next to the player's disc image (the command line's learning mode stays off)
+    ps2::g_options.interpret = true;
+    ps2ui::hide_main_menu();
+    set_window_title(a.manifest.title);
+#ifdef PS2_TEST_HOOKS
+    if (test.on) {
+        const std::string done = std::to_string(test.done + 1);
+#ifdef _WIN32
+        _putenv_s("PS2_MENU_TEST_DONE", done.c_str());
+#else
+        setenv("PS2_MENU_TEST_DONE", done.c_str(), 1);
+#endif
+    }
+#endif
+    App *self = &a;
+    set_game_exit_hooks(
+        [self](bool) { save(*self); },
+        [](bool to_menu) {
+            if (!to_menu) return;
+            std::string error;
+            if (!relaunch({"--menu"}, error))
+                message_box("Cannot return to the main menu", "The game was closed, but the program could not start again: " + error +
+                                                                  "\nYour memory card and settings were saved. Please start the program again.");
+        });
+    const std::vector<std::uint8_t> executable = std::move(a.report.executable);
+    const std::string boot = a.report.boot;
+    std::fprintf(stderr, "[app] starting %s from %s\n", boot.c_str(), a.disc_path.c_str());
+    return run_game([executable, boot]() -> int {
+        std::uint32_t entry = 0;
+        if (!ps2::load_elf_data(executable, entry)) {
+            std::fprintf(stderr, "[app] the disc's program is not an executable\n");
+            return 1;
+        }
+        ps2::boot(entry, {boot});
+        return ps2::run();
+    });
+}
+
+}

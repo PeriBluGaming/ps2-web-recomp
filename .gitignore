@@ -50,6 +50,10 @@ S??S_???.??
 *.ilk
 *.log
 
+# ps2run's portable mode: settings and memory cards next to the program
+portable.txt
+userdata/
+
 # local editor, assistant and secret files
 /.vscode/
 /.claude/

@@ -4,47 +4,82 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace ps2ui::recomp {
+
+const char *const key_return_to_menu = RECOMP_RUNTIME_UI_KEY_RETURN_TO_LAUNCHER;
+const char *const key_quit = RECOMP_RUNTIME_UI_KEY_QUIT;
+
+struct Menu {
+    RecompRuntimeUi *ui = nullptr;
+    Hooks hooks;
+    std::string title, subtitle, theme;
+    std::vector<RecompRuntimeUiItem> items;  // our own rows (the whole menu, or the extra rows)
+    RecompRuntimeUiConfig config{};
+    RecompRuntimeUiStandardConfig standard{};
+    bool game = false;
+    // the in-game menu's values live in memory only; they reach nothing yet (settings come later)
+    int volume = 100, dim = RECOMP_RUNTIME_UI_DEFAULT_DIM_PERCENT, opacity = 100;
+};
+
 namespace {
 
-RecompRuntimeUi *g_menu = nullptr;
-void (*g_on_visibility)(bool) = nullptr;
-// The values live in memory only; nothing reaches the emulation yet (M2 wires up pause and resume)
-int g_volume = 100, g_dim = RECOMP_RUNTIME_UI_DEFAULT_DIM_PERCENT, g_opacity = 100;
+bool is(const RecompRuntimeUiItem *item, const char *key) { return item->key && !std::strcmp(item->key, key); }
 
-int get_value(void *, const RecompRuntimeUiItem *item, int *out) {
+int get_value(void *context, const RecompRuntimeUiItem *item, int *out) {
+    Menu *m = static_cast<Menu *>(context);
     if (!item->key) return 0;
-    if (!std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VOLUME)) return *out = g_volume, 1;
-    if (!std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_MENU_DIM)) return *out = g_dim, 1;
-    if (!std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_MENU_OPACITY)) return *out = g_opacity, 1;
+    if (is(item, RECOMP_RUNTIME_UI_KEY_VOLUME)) return *out = m->volume, 1;
+    if (is(item, RECOMP_RUNTIME_UI_KEY_MENU_DIM)) return *out = m->dim, 1;
+    if (is(item, RECOMP_RUNTIME_UI_KEY_MENU_OPACITY)) return *out = m->opacity, 1;
     return 0;
 }
 
-int set_value(void *, const RecompRuntimeUiItem *item, int value) {
+int set_value(void *context, const RecompRuntimeUiItem *item, int value) {
+    Menu *m = static_cast<Menu *>(context);
     if (!item->key) return 0;
-    std::fprintf(stderr, "[ui] menu value %s = %d (prototype, no effect)\n", item->key, value);
-    if (!std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_VOLUME)) return g_volume = value, 1;
-    if (!std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_MENU_DIM)) g_dim = value;
-    else if (!std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_MENU_OPACITY)) g_opacity = value;
+    std::fprintf(stderr, "[ui] menu value %s = %d (no effect yet)\n", item->key, value);
+    if (is(item, RECOMP_RUNTIME_UI_KEY_VOLUME)) return m->volume = value, 1;
+    if (is(item, RECOMP_RUNTIME_UI_KEY_MENU_DIM)) m->dim = value;
+    else if (is(item, RECOMP_RUNTIME_UI_KEY_MENU_OPACITY)) m->opacity = value;
     else return 0;
-    recomp_runtime_ui_set_backdrop(g_menu, static_cast<float>(g_dim) / 100.0f, static_cast<float>(g_opacity) / 100.0f);
+    recomp_runtime_ui_set_backdrop(m->ui, static_cast<float>(m->dim) / 100.0f, static_cast<float>(m->opacity) / 100.0f);
     return 1;
 }
 
-int run_action(void *, const RecompRuntimeUiItem *item) {
-    std::fprintf(stderr, "[ui] menu action %s\n", item->key ? item->key : "?");
-    if (item->key && !std::strcmp(item->key, RECOMP_RUNTIME_UI_KEY_RESUME)) {
-        recomp_runtime_ui_close(g_menu);
-        return 1;
-    }
-    recomp_runtime_ui_set_status(g_menu, "Prototype: no effect yet");
-    return 0;
+int get_text(void *context, const RecompRuntimeUiItem *item, char *buf, size_t size) {
+    Menu *m = static_cast<Menu *>(context);
+    if (!item->key || !m->hooks.value || !size) return 0;
+    buf[0] = '\0';
+    return m->hooks.value(m->hooks.context, item->key, buf, size) ? 1 : 0;
 }
 
-void visibility_changed(void *, int open) {
-    std::fprintf(stderr, "[ui] menu %s\n", open ? "opened" : "closed");
-    if (g_on_visibility) g_on_visibility(open != 0);
+// info rows are shown, never edited
+int set_text(void *, const RecompRuntimeUiItem *, const char *) { return 0; }
+
+int is_enabled(void *context, const RecompRuntimeUiItem *item) {
+    Menu *m = static_cast<Menu *>(context);
+    if (!item->key || !m->hooks.enabled) return 1;
+    return m->hooks.enabled(m->hooks.context, item->key) ? 1 : 0;
+}
+
+int run_action(void *context, const RecompRuntimeUiItem *item) {
+    Menu *m = static_cast<Menu *>(context);
+    std::fprintf(stderr, "[ui] menu action %s\n", item->key ? item->key : "?");
+    if (m->game && is(item, RECOMP_RUNTIME_UI_KEY_RESUME)) {
+        recomp_runtime_ui_close(m->ui);
+        return 1;
+    }
+    if (!item->key || !m->hooks.action) return 0;
+    return m->hooks.action(m->hooks.context, item->key) ? 1 : 0;
+}
+
+void visibility_changed(void *context, int open) {
+    Menu *m = static_cast<Menu *>(context);
+    std::fprintf(stderr, "[ui] %s %s\n", m->game ? "game menu" : "menu", open ? "opened" : "closed");
+    if (m->hooks.visibility) m->hooks.visibility(m->hooks.context, open != 0);
 }
 
 RecompRuntimeUiInput to_recomp(Input input) {
@@ -60,48 +95,109 @@ RecompRuntimeUiInput to_recomp(Input input) {
     return RECOMP_RUNTIME_UI_INPUT_BACK;
 }
 
+RecompRuntimeUiItem to_item(const Row &row) {
+    RecompRuntimeUiItem item{};
+    item.key = row.key;
+    item.section = row.section;
+    item.label = row.label;
+    item.description = row.description;
+    item.type = row.kind == RowKind::info ? RECOMP_RUNTIME_UI_TEXT : RECOMP_RUNTIME_UI_ACTION;
+    return item;
 }
 
-bool create_menu(const MenuText &text, void (*on_visibility)(bool open)) {
-    g_on_visibility = on_visibility;
-    // the descriptor and its strings must outlive the menu
-    static RecompRuntimeUiStandardConfig config{};
-    config.menu.title = text.title;
-    config.menu.subtitle = text.subtitle;
-    config.menu.theme = "ps2";
-    config.menu.accept_label = "Enter";
-    config.menu.back_label = "Esc";
-    config.menu.callbacks.get_value = get_value;
-    config.menu.callbacks.set_value = set_value;
-    config.menu.callbacks.run_action = run_action;
-    config.menu.callbacks.visibility_changed = visibility_changed;
-    config.features = RECOMP_RUNTIME_UI_STANDARD_RESUME | RECOMP_RUNTIME_UI_STANDARD_VOLUME | RECOMP_RUNTIME_UI_STANDARD_MENU_BACKDROP;
-    g_menu = recomp_runtime_ui_create_standard(&config);
-    return g_menu != nullptr;
+void fill_config(Menu *m, RecompRuntimeUiConfig &c, const MenuText &text) {
+    m->title = text.title ? text.title : "";
+    m->subtitle = text.subtitle ? text.subtitle : "";
+    m->theme = text.theme && *text.theme ? text.theme : "ps2";
+    c.title = m->title.c_str();
+    c.subtitle = m->subtitle.c_str();
+    c.theme = m->theme.c_str();
+    c.accept_label = "Enter";
+    c.back_label = "Esc";
+    c.callbacks.context = m;
+    c.callbacks.get_value = get_value;
+    c.callbacks.set_value = set_value;
+    c.callbacks.run_action = run_action;
+    c.callbacks.is_enabled = is_enabled;
+    c.callbacks.visibility_changed = visibility_changed;
+    c.callbacks.get_text = get_text;
+    c.callbacks.set_text = set_text;
+    // a row that cannot be used now is shown, but the selection passes over it
+    c.navigation_flags = RECOMP_RUNTIME_UI_NAVIGATION_SKIP_DISABLED;
 }
 
-void destroy_menu() {
-    if (g_menu) recomp_runtime_ui_destroy(g_menu);
-    g_menu = nullptr;
-    g_on_visibility = nullptr;
 }
 
-bool menu_open() { return g_menu && recomp_runtime_ui_is_open(g_menu); }
-
-void open_menu() {
-    if (g_menu) recomp_runtime_ui_open(g_menu);
+Menu *create_menu(const MenuText &text, const Row *rows, std::size_t count, const Hooks &hooks) {
+    Menu *m = new Menu;
+    m->hooks = hooks;
+    for (std::size_t i = 0; i < count; ++i) m->items.push_back(to_item(rows[i]));
+    fill_config(m, m->config, text);
+    m->config.items = m->items.data();
+    m->config.item_count = m->items.size();
+    m->ui = recomp_runtime_ui_create(&m->config);
+    if (!m->ui) {
+        delete m;
+        return nullptr;
+    }
+    return m;
 }
 
-void close_menu() {
-    if (g_menu) recomp_runtime_ui_close(g_menu);
+Menu *create_game_menu(const MenuText &text, const Row *extra, std::size_t count, const Hooks &hooks) {
+    Menu *m = new Menu;
+    m->hooks = hooks;
+    m->game = true;
+    for (std::size_t i = 0; i < count; ++i) m->items.push_back(to_item(extra[i]));
+    fill_config(m, m->standard.menu, text);
+    m->standard.features = RECOMP_RUNTIME_UI_STANDARD_RESUME | RECOMP_RUNTIME_UI_STANDARD_VOLUME | RECOMP_RUNTIME_UI_STANDARD_MENU_BACKDROP |
+                           RECOMP_RUNTIME_UI_STANDARD_RETURN_TO_LAUNCHER | RECOMP_RUNTIME_UI_STANDARD_QUIT;
+    m->standard.extra_items = m->items.empty() ? nullptr : m->items.data();
+    m->standard.extra_item_count = m->items.size();
+    m->ui = recomp_runtime_ui_create_standard(&m->standard);
+    if (!m->ui) {
+        delete m;
+        return nullptr;
+    }
+    return m;
 }
 
-bool menu_input(Input input, bool pressed, bool repeat) {
-    return g_menu && recomp_runtime_ui_handle_input(g_menu, to_recomp(input), pressed ? 1 : 0, repeat ? 1 : 0);
+void destroy(Menu *m) {
+    if (!m) return;
+    if (m->ui) recomp_runtime_ui_destroy(m->ui);
+    delete m;
 }
 
-void draw_menu() {
-    if (g_menu) recomp_runtime_ui_render_imgui(g_menu);
+bool is_open(const Menu *m) { return m && recomp_runtime_ui_is_open(m->ui); }
+
+void open(Menu *m) {
+    if (m) recomp_runtime_ui_open(m->ui);
+}
+
+void close(Menu *m) {
+    if (m) recomp_runtime_ui_close(m->ui);
+}
+
+bool input(Menu *m, Input in, bool pressed, bool repeat) {
+    return m && recomp_runtime_ui_handle_input(m->ui, to_recomp(in), pressed ? 1 : 0, repeat ? 1 : 0);
+}
+
+void draw(Menu *m) {
+    if (m) recomp_runtime_ui_render_imgui(m->ui);
+}
+
+void set_status(Menu *m, const char *text) {
+    if (m) recomp_runtime_ui_set_status(m->ui, text);
+}
+
+bool confirm(Menu *m, const char *key, const char *prompt) {
+    if (!m) return false;
+    for (const RecompRuntimeUiItem &item : m->items)
+        if (is(&item, key)) return recomp_runtime_ui_confirm(m->ui, &item, prompt) != 0;
+    return false;
+}
+
+void set_toast(Menu *m, const char *title, const char *body) {
+    if (m) recomp_runtime_ui_set_toast(m->ui, title, body);
 }
 
 const char *pinned_commit() { return "0e41fc28e67185e6f64613ae037d09b76c1f7ac4"; }

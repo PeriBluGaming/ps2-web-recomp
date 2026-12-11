@@ -1,6 +1,34 @@
 #pragma once
 
 #include <functional>
+#include <string>
 
-bool open_window(bool fullscreen);
+// width/height 0: the default size
+bool open_window(bool fullscreen, int width = 0, int height = 0);
+// Graphics, UI and the game in one go (the command line start). Exits the process when the game
+// ends, except in one-thread mode.
 int run_window(const std::function<int()> &emulate);
+
+// The pieces of run_window, for a host that shows its main menu before the game starts: the menu
+// and the game share the window, the WebGPU device and the surface.
+bool start_window();
+// One turn of the menu loop: events, then the menu frame on a steady 60 Hz beat. False once the
+// window was closed.
+bool menu_frame();
+// A file dropped onto the window while the menu showed, once (UTF-8).
+std::string take_dropped_file();
+int run_game(const std::function<int()> &emulate);
+// Leaves the program from the menu: UI and SDL go away.
+void close_window();
+
+struct WindowState {
+    int width = 0, height = 0;  // the windowed size, also while fullscreen
+    bool fullscreen = false;
+};
+WindowState window_state();
+void set_window_title(const std::string &title);
+
+// Called when the game has ended (emulation stopped, memory card written, UI shut down):
+// before_quit while the window still exists, after_quit once SDL is gone. to_menu: the player
+// asked for the main menu.
+void set_game_exit_hooks(std::function<void(bool to_menu)> before_quit, std::function<void(bool to_menu)> after_quit);

@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -79,6 +80,13 @@ std::uint32_t g_tex_w = 0, g_tex_h = 0;
 std::uint64_t g_last = 0;
 std::vector<std::uint32_t> g_pixels;
 bool g_gpu_present = false;
+// lifecycle: the main menu (UI builds) runs before the game in the same window
+bool g_in_menu = false;
+bool g_close_requested = false;
+bool g_to_menu = false;  // the game ended because the player asked for the main menu
+int g_windowed_w = 0, g_windowed_h = 0;
+std::string g_dropped;
+std::function<void(bool)> g_before_quit, g_after_quit;
 
 bool create_renderer() {
     g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
@@ -249,7 +257,7 @@ void poll_port(int port) {
                                 (static_cast<std::uint64_t>(ly) << 40) | (static_cast<std::uint64_t>(l2) << 48) | (static_cast<std::uint64_t>(r2) << 56);
     if (state == last[port]) return;
     last[port] = state;
-#ifdef PS2_UI
+#if defined(PS2_UI) && defined(PS2_TEST_HOOKS)
     // PS2_UI_TRACE=1: what reaches the emulated pad, to check that UI input stays out of the game
     static const bool trace = std::getenv("PS2_UI_TRACE") != nullptr;
     static std::uint16_t traced[2] = {};
@@ -276,13 +284,26 @@ void poll() {
 #else
         const bool taken = false;
 #endif
-        note_ui_owned(e, taken || paused);
+        note_ui_owned(e, taken || paused || g_in_menu);
+        if (e.type == SDL_DROPFILE) {
+            // a disc image dropped onto the main menu; elsewhere it means nothing
+            if (g_in_menu && e.drop.file) g_dropped = e.drop.file;
+            SDL_free(e.drop.file);
+            continue;
+        }
         if (taken) continue;
-        if (e.type == SDL_QUIT) ps2::halt("window closed");
+        if (e.type == SDL_QUIT) {
+            g_close_requested = true;
+            ps2::halt("window closed");
+        }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
             const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
             SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
             SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
+        }
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && !(SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN)) {
+            g_windowed_w = e.window.data1;
+            g_windowed_h = e.window.data2;
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
             int w = 0, h = 0;
@@ -301,7 +322,7 @@ void poll() {
                     pad = nullptr;
                 }
     }
-    if (!running()) return;
+    if (!running() || g_in_menu) return;
     poll_port(0);
     poll_port(1);
 }
@@ -346,7 +367,8 @@ struct AudioRing {
     std::size_t prerolled = 0;
 };
 AudioRing g_ring;
-// PS2_AUDIO_RECORD=<file> keeps what goes to the device, as raw 48 kHz stereo 16-bit (tests)
+// PS2_AUDIO_RECORD=<file> keeps what goes to the device, as raw 48 kHz stereo 16-bit (tests;
+// only with the build option PS2_TEST_HOOKS)
 std::FILE *g_audio_record = nullptr;
 
 void audio_callback(void *, Uint8 *stream, int len) {
@@ -545,7 +567,7 @@ int show_again() {
 }
 
 // PS2_PAUSE_TEST=<run ms>,<pause ms>,<cycles>[,<first after ms>] pauses and resumes the emulation by
-// itself, for tests.
+// itself, for tests (only with the build option PS2_TEST_HOOKS).
 struct PauseTest {
     int run_ms = 0, pause_ms = 0, cycles = 0, done = 0, first_ms = -1;
     std::uint64_t next = 0;
@@ -571,9 +593,69 @@ struct PauseTest {
 };
 PauseTest g_pause_test;
 
+#ifdef PS2_UI
+// What the player chose in the in-game menu. Returning to the main menu first writes the memory
+// card while the game is held at the safe point; only then does the emulation stop.
+enum class Pending { none, save_and_return, return_unsaved };
+Pending g_pending = Pending::none;
+
+void game_actions() {
+    switch (ps2ui::take_action()) {
+    case ps2ui::Action::quit: ps2::halt("quit from the menu"); break;
+    case ps2ui::Action::return_to_menu: g_pending = Pending::save_and_return; break;
+    case ps2ui::Action::return_without_saving: g_pending = Pending::return_unsaved; break;
+    default: break;
+    }
+#ifdef PS2_TEST_HOOKS
+    // PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>: after <game ms> in the game, back to the main
+    // menu the way the in-game menu does it (see host/app/app.cpp)
+    static const int game_ms = [] {
+        int menu_ms = 0, ms = 0, cycles = 0;
+        const char *spec = std::getenv("PS2_MENU_TEST");
+        return spec && std::sscanf(spec, "%d,%d,%d", &menu_ms, &ms, &cycles) == 3 ? ms : 0;
+    }();
+    static const std::uint64_t started = SDL_GetTicks64();
+    static bool fired = false;
+    if (game_ms > 0 && !fired && SDL_GetTicks64() - started >= static_cast<std::uint64_t>(game_ms)) {
+        fired = true;
+        std::fprintf(stderr, "[window] menu test: back to the main menu at frame %llu\n", static_cast<unsigned long long>(ps2::frame_count()));
+        ps2::request_pause(ps2::pause_test);
+        g_pending = Pending::save_and_return;
+    }
+#endif
+    if (g_pending == Pending::none || ps2::halted()) return;
+    if (ps2::pause_state() != ps2::PauseState::paused) {
+        // the menu was closed before the game had stopped: the request goes with it
+        if (ps2::pause_state() == ps2::PauseState::running && !ps2ui::captures_pads()) g_pending = Pending::none;
+        return;
+    }
+    if (g_pending == Pending::save_and_return) {
+        std::string error;
+        if (!ps2::save_memory_cards(error)) {
+            g_pending = Pending::none;
+            ps2ui::report_return_failed(error);
+            return;
+        }
+    }
+    g_pending = Pending::none;
+    g_to_menu = true;
+    std::fprintf(stderr, "[window] returning to the main menu\n");
+    ps2::halt("return to main menu");
+}
+#else
+void game_actions() {}
+#endif
+
+// After the emulation ended: a changed memory card is written now instead of after its usual
+// quiet spell, so quitting right after saving loses nothing.
+void save_cards_at_end() {
+    std::string error;
+    if (!ps2::save_memory_cards(error)) std::fprintf(stderr, "[window] memory card not saved at exit: %s\n", error.c_str());
 }
 
-bool open_window(bool fullscreen) {
+}
+
+bool open_window(bool fullscreen, int width, int height) {
 #ifdef _WIN32
     SDL_SetMainReady();
 #endif
@@ -587,7 +669,11 @@ bool open_window(bool fullscreen) {
     const Uint32 metal = 0u;
 #endif
     const Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | metal | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
-    g_window = SDL_CreateWindow("ps2-web-recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
+    if (width <= 0 || height <= 0) {
+        width = ps2::g_options.widescreen ? 1280 : 960;
+        height = 720;
+    }
+    g_window = SDL_CreateWindow("ps2-web-recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
     if (!g_window) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
@@ -599,7 +685,9 @@ bool open_window(bool fullscreen) {
     want.channels = 2;
     want.samples = 1024;
     want.callback = audio_callback;
+#ifdef PS2_TEST_HOOKS
     if (const char *path = std::getenv("PS2_AUDIO_RECORD")) g_audio_record = std::fopen(path, "wb");
+#endif
     g_audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (g_audio) {
         SDL_PauseAudioDevice(g_audio, 0);
@@ -608,40 +696,101 @@ bool open_window(bool fullscreen) {
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
     if (fullscreen) SDL_ShowCursor(SDL_DISABLE);
+    SDL_GetWindowSize(g_window, &g_windowed_w, &g_windowed_h);
+    if (fullscreen) g_windowed_w = width, g_windowed_h = height;
     return true;
 }
 
-int run_window(const std::function<int()> &emulate) {
+bool start_window() {
     ps2::init_graphics();
     g_gpu_present = attach_gpu();
     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
-    if (!g_gpu_present && !create_renderer()) return 1;
+    if (!g_gpu_present && !create_renderer()) return false;
 #ifdef PS2_UI
-    // PS2_UI=0 leaves a UI build without its UI; PS2_UI_SHOW=1 opens the panel at once
+    // PS2_UI=0 leaves a UI build without its UI; PS2_UI_DEBUG=1 adds the F1 debug panel,
+    // PS2_UI_SHOW=1 opens it at once
     const char *ui_env = std::getenv("PS2_UI");
     if (g_gpu_present && !(ui_env && !std::strcmp(ui_env, "0"))) {
         ps2ui::Options ui_options;
+        ui_options.debug_panel = std::getenv("PS2_UI_DEBUG") != nullptr;
         ui_options.start_visible = std::getenv("PS2_UI_SHOW") != nullptr;
         ps2ui::init(g_window, ui_options);
     }
 #endif
+    return true;
+}
+
+bool menu_frame() {
+    g_in_menu = true;
+    poll();
+    if (g_close_requested) return false;
+    if (const int wait = show_again()) SDL_Delay(static_cast<Uint32>(std::min(wait, 4)));
+    return true;
+}
+
+std::string take_dropped_file() { return std::move(g_dropped); }
+
+void leave_menu() {
+    g_in_menu = false;
+    g_shown_again = 0;
+}
+
+WindowState window_state() {
+    WindowState s;
+    s.fullscreen = g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN);
+    s.width = g_windowed_w;
+    s.height = g_windowed_h;
+    return s;
+}
+
+void set_window_title(const std::string &title) {
+    if (g_window) SDL_SetWindowTitle(g_window, title.c_str());
+}
+
+void set_game_exit_hooks(std::function<void(bool)> before_quit, std::function<void(bool)> after_quit) {
+    g_before_quit = std::move(before_quit);
+    g_after_quit = std::move(after_quit);
+}
+
+void close_window() {
+#ifdef PS2_UI
+    ps2ui::shutdown();
+#endif
+    SDL_Quit();
+}
+
+int run_window(const std::function<int()> &emulate) {
+    if (!start_window()) return 1;
+    return run_game(emulate);
+}
+
+int run_game(const std::function<int()> &emulate) {
+    leave_menu();
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     ps2::g_options.on_pause = on_pause;
+#ifdef PS2_TEST_HOOKS
     g_pause_test.parse(std::getenv("PS2_PAUSE_TEST"));
+#endif
     if (!threads) {
         ps2::g_options.on_vblank = [] {
             on_vblank();
             g_pause_test.step();
+            game_actions();
         };
         ps2::g_options.while_paused = [] {
             poll();
             g_pause_test.step();
+            game_actions();
             if (const int wait = show_again()) SDL_Delay(static_cast<Uint32>(wait));
         };
         const int result = emulate();
+        save_cards_at_end();
 #ifdef PS2_UI
         ps2ui::shutdown();
 #endif
+        if (g_before_quit) g_before_quit(g_to_menu);
+        if (g_to_menu) SDL_Quit();
+        if (g_after_quit) g_after_quit(g_to_menu);
         return result;
     }
     ps2::g_options.on_vblank = [] {
@@ -664,6 +813,7 @@ int run_window(const std::function<int()> &emulate) {
     while (!done.load()) {
         poll();
         g_pause_test.step();
+        game_actions();
         if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) != ps2::Rendered::idle) continue;
         // pending GPU work is drained first; only then is the last whole frame shown again
         if (ps2::pause_state() == ps2::PauseState::paused) {
@@ -674,10 +824,13 @@ int run_window(const std::function<int()> &emulate) {
         }
     }
     emulation.join();
+    save_cards_at_end();
 #ifdef PS2_UI
     ps2ui::shutdown();
 #endif
+    if (g_before_quit) g_before_quit(g_to_menu);
     SDL_Quit();
+    if (g_after_quit) g_after_quit(g_to_menu);
     std::fflush(nullptr);
     std::_Exit(result);
 }

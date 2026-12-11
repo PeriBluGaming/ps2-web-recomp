@@ -11,17 +11,34 @@
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace ps2ui {
 namespace {
 
+constexpr const char *kStart = "main.start";
+constexpr const char *kDisc = "main.disc";
+constexpr const char *kBrowse = "main.browse";
+constexpr const char *kPath = "main.path";
+constexpr const char *kSettings = "main.settings";
+constexpr const char *kMods = "main.mods";
+constexpr const char *kAboutGame = "main.about.game";
+constexpr const char *kAboutId = "main.about.id";
+constexpr const char *kAboutVersion = "main.about.version";
+constexpr const char *kAboutStorage = "main.about.storage";
+constexpr const char *kAboutLicenses = "main.about.licenses";
+constexpr const char *kQuit = "main.quit";
+constexpr const char *kReturnUnsaved = "system.return_unsaved";
+
 struct State {
     bool active = false;
-    bool panel = false;  // the M1 prototype panel
+    bool panel = false;  // the M1 debug panel (F1, only with Options::debug_panel)
+    bool debug = false;
     bool load = false;   // a window with many widgets, as a heavier load
     SDL_Window *window = nullptr;
     ps2::GpuHandles gpu;
@@ -31,11 +48,30 @@ struct State {
     float frame_ms[240] = {};
     int frame_index = 0;
     std::uint64_t last_frame = 0;
-    // interaction checks
+    // interaction checks of the debug panel
     int clicks = 0;
     bool check = false;
     float slider = 0.5f;
     char text[64] = "";
+
+    AppInfo app;
+    MainMenuState main;
+    recomp::Menu *main_menu = nullptr;
+    recomp::Menu *game_menu = nullptr;
+    bool main_visible = false;
+    std::uint64_t quit_armed = 0;  // Esc on the main menu's top level, waiting for a second press
+    // the strings the menus show; they must stay put while the menus live
+    // (fixed buffers: the menu keeps pointers to them, and their contents change)
+    char start_desc[512] = "", disc_desc[2048] = "", browse_desc[256] = "", storage_desc[2048] = "";
+    std::string id_value;
+    bool return_failed = false;
+    Action action = Action::none;
+    std::string entered_path;
+    // the dialog for typing a path
+    bool path_open = false, path_focus = false;
+    std::string path_buffer;
+    // a notice over everything
+    std::uint64_t toast_until = 0;
 } g;
 
 const char *backend_name(std::uint32_t type) {
@@ -84,7 +120,7 @@ void draw_panel(std::uint32_t width, std::uint32_t height) {
     ImGui::SetNextWindowPos(ImVec2(16, 16), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(380, 0), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(0.85f);
-    if (ImGui::Begin("ps2ui - M1 prototype (F1)", &g.panel)) {
+    if (ImGui::Begin("ps2ui - debug panel (F1)", &g.panel)) {
         ImGui::Text("Dear ImGui %s, recomp-ui %.7s", IMGUI_VERSION, recomp::pinned_commit());
         ImGui::Text("Backend %s, surface %ux%u %s", backend_name(g.gpu.backend), width, height, format_name(g.gpu.surface_format));
         const ImGuiIO &io = ImGui::GetIO();
@@ -107,12 +143,11 @@ void draw_panel(std::uint32_t width, std::uint32_t height) {
         note_layout(3, "text");
         ImGui::Checkbox("Load test window (2000 widgets)", &g.load);
         note_layout(4, "load");
-        if (ImGui::Button("Open recomp-ui menu (F2)")) recomp::open_menu();
+        if (ImGui::Button("Open in-game menu (F2)") && !g.main_visible) recomp::open(g.game_menu);
         note_layout(5, "menu");
         ImGui::SameLine();
         if (ImGui::Button("wgpu object report")) report("now");
         note_layout(6, "report");
-        ImGui::TextDisabled("The game keeps running; pausing comes with M2.");
     }
     ImGui::End();
     if (g.load) {
@@ -130,6 +165,63 @@ void draw_panel(std::uint32_t width, std::uint32_t height) {
     }
 }
 
+int resize_string(ImGuiInputTextCallbackData *data) {
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        std::string *s = static_cast<std::string *>(data->UserData);
+        s->resize(static_cast<std::size_t>(data->BufTextLen));
+        data->Buf = s->data();
+    }
+    return 0;
+}
+
+void close_path_entry() {
+    g.path_open = false;
+    ImGui::GetIO().ClearInputKeys();
+}
+
+// A path of any length: recomp-ui's own text rows hold 127 bytes, too few for real paths.
+void draw_path_entry(std::uint32_t width) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const float w = std::min(io.DisplaySize.x - 40.0f, 900.0f);
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(w, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowFocus();
+    (void)width;
+    if (ImGui::Begin("Disc image path", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
+        ImGui::TextWrapped("Type or paste the full path of the PS2 disc image (.iso). You can also drop the file onto the window.");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (g.path_focus) {
+            ImGui::SetKeyboardFocusHere();
+            g.path_focus = false;
+        }
+        if (g.path_buffer.capacity() < 260) g.path_buffer.reserve(260);
+        const bool submitted = ImGui::InputText("##path", g.path_buffer.data(), g.path_buffer.capacity() + 1,
+                                                ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize, resize_string, &g.path_buffer);
+        bool use = submitted;
+        if (ImGui::Button("Use this path")) use = true;
+        ImGui::SameLine();
+        const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        ImGui::SameLine();
+        ImGui::TextDisabled("Enter to confirm, Esc to cancel");
+        if (use) {
+            std::string path = g.path_buffer.c_str();
+            // pasted paths often come in quotes
+            if (path.size() >= 2 && path.front() == '"' && path.back() == '"') path = path.substr(1, path.size() - 2);
+            g.entered_path = path;
+            g.action = Action::enter_path;
+            close_path_entry();
+        } else if (cancel) {
+            std::fprintf(stderr, "[ui] path entry cancelled\n");
+            close_path_entry();
+        }
+    }
+    ImGui::End();
+}
+
+bool toast_visible() { return g.toast_until && SDL_GetTicks64() < g.toast_until; }
+
+recomp::Menu *current_menu() { return g.main_visible ? g.main_menu : g.game_menu; }
+
 void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
     const std::uint64_t start = SDL_GetPerformanceCounter();
     if (g.last_frame) {
@@ -137,7 +229,13 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
         g.frame_index = (g.frame_index + 1) % IM_ARRAYSIZE(g.frame_ms);
     }
     g.last_frame = start;
-    if (!g.panel && !recomp::menu_open()) return;
+    if (g.toast_until && !toast_visible()) {
+        g.toast_until = 0;
+        recomp::set_toast(g.main_menu, nullptr, nullptr);
+        recomp::set_toast(g.game_menu, nullptr, nullptr);
+    }
+    const bool menu = recomp::is_open(g.game_menu) || (g.main_visible && recomp::is_open(g.main_menu));
+    if (!g.panel && !menu && !g.path_open && !toast_visible()) return;
     ImGui_ImplWGPU_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGuiIO &io = ImGui::GetIO();
@@ -146,7 +244,9 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
         io.DisplayFramebufferScale = ImVec2(static_cast<float>(width) / io.DisplaySize.x, static_cast<float>(height) / io.DisplaySize.y);
     ImGui::NewFrame();
     if (g.panel) draw_panel(width, height);
-    recomp::draw_menu();
+    // the menu (or its toast) of the current screen
+    recomp::draw(current_menu());
+    if (g.path_open) draw_path_entry(width);
     ImGui::Render();
     ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), static_cast<WGPURenderPassEncoder>(pass));
     const std::uint64_t ticks = SDL_GetPerformanceCounter() - start;
@@ -171,7 +271,7 @@ void set_panel(bool visible) {
     std::fprintf(stderr, "[ui] panel %s\n", visible ? "shown" : "hidden");
 }
 
-bool menu_key(const SDL_Event &e) {
+bool menu_key(recomp::Menu *menu, const SDL_Event &e) {
     using recomp::Input;
     const bool down = e.type == SDL_KEYDOWN;
     if (e.type != SDL_KEYDOWN && e.type != SDL_KEYUP) return false;
@@ -181,17 +281,18 @@ bool menu_key(const SDL_Event &e) {
     case SDL_SCANCODE_DOWN: in = Input::down; break;
     case SDL_SCANCODE_LEFT: in = Input::left; break;
     case SDL_SCANCODE_RIGHT: in = Input::right; break;
-    case SDL_SCANCODE_RETURN: in = Input::accept; break;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER: in = Input::accept; break;
     case SDL_SCANCODE_ESCAPE:
     case SDL_SCANCODE_BACKSPACE: in = Input::back; break;
     case SDL_SCANCODE_F11: return false;  // the window's own key (fullscreen) works under the menu too
     default: return true;  // the open menu holds the keyboard
     }
-    recomp::menu_input(in, down, e.key.repeat != 0);
+    recomp::input(menu, in, down, e.key.repeat != 0);
     return true;
 }
 
-bool menu_button(const SDL_Event &e) {
+bool menu_button(recomp::Menu *menu, const SDL_Event &e) {
     using recomp::Input;
     if (e.type != SDL_CONTROLLERBUTTONDOWN && e.type != SDL_CONTROLLERBUTTONUP) return false;
     Input in;
@@ -204,10 +305,163 @@ bool menu_button(const SDL_Event &e) {
     case SDL_CONTROLLER_BUTTON_B: in = Input::back; break;
     default: return true;
     }
-    recomp::menu_input(in, e.type == SDL_CONTROLLERBUTTONDOWN, false);
+    recomp::input(menu, in, e.type == SDL_CONTROLLERBUTTONDOWN, false);
     return true;
 }
 
+bool is_pointer(const SDL_Event &e) {
+    return e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL;
+}
+
+// ---- the main menu
+
+bool main_enabled(void *, const char *key) {
+    if (!std::strcmp(key, kStart)) return g.main.can_play;
+    if (!std::strcmp(key, kBrowse)) return g.main.native_dialog;
+    return !std::strcmp(key, kPath) || !std::strcmp(key, kQuit);
+}
+
+bool main_value(void *, const char *key, char *out, std::size_t size) {
+    const char *v = nullptr;
+    if (!std::strcmp(key, kDisc)) v = g.main.disc_name.c_str();
+    else if (!std::strcmp(key, kSettings) || !std::strcmp(key, kMods)) v = "Later milestone";
+    else if (!std::strcmp(key, kAboutGame)) v = g.app.title.c_str();
+    else if (!std::strcmp(key, kAboutId)) v = g.id_value.c_str();
+    else if (!std::strcmp(key, kAboutVersion)) v = g.app.version.c_str();
+    else if (!std::strcmp(key, kAboutStorage)) v = g.app.storage.rfind("Portable", 0) == 0 ? "Portable" : "User folder";
+    else if (!std::strcmp(key, kAboutLicenses)) v = "Open source";
+    if (!v) return false;
+    std::snprintf(out, size, "%s", v);
+    return true;
+}
+
+bool main_action(void *, const char *key) {
+    if (!std::strcmp(key, kStart)) {
+        if (!g.main.can_play) return false;
+        g.action = Action::play;
+        return true;
+    }
+    if (!std::strcmp(key, kBrowse)) {
+        g.action = Action::browse;
+        return true;
+    }
+    if (!std::strcmp(key, kPath)) {
+        open_path_entry(g.path_buffer);
+        return true;
+    }
+    if (!std::strcmp(key, kQuit)) {
+        if (!recomp::confirm(g.main_menu, kQuit, "Press again to quit")) return false;
+        g.action = Action::quit;
+        return true;
+    }
+    return false;
+}
+
+// The main menu never closes while it is the screen: Esc on its top level asks to quit instead.
+void main_visibility(void *, bool open) {
+    if (open || !g.main_visible) return;
+    const std::uint64_t now = SDL_GetTicks64();
+    if (g.quit_armed && now - g.quit_armed < 3000) {
+        g.quit_armed = 0;
+        g.action = Action::quit;
+        recomp::open(g.main_menu);
+        return;
+    }
+    g.quit_armed = now;
+    recomp::open(g.main_menu);
+    recomp::set_status(g.main_menu, "Press Esc again to quit");
+}
+
+void refresh_main_text() {
+    std::snprintf(g.start_desc, sizeof g.start_desc, "%s", g.main.can_play ? "Start the game with the disc image below." : g.main.start_hint.c_str());
+    std::snprintf(g.disc_desc, sizeof g.disc_desc, "%s", g.main.disc_message.c_str());
+    std::snprintf(g.browse_desc, sizeof g.browse_desc, "%s",
+                  g.main.native_dialog ? "Pick the disc image in your system's file dialog. You can also drop the file onto this window."
+                                       : "No file dialog in this build: enter the path or drop the file onto this window.");
+    std::snprintf(g.storage_desc, sizeof g.storage_desc, "%s", g.app.storage.c_str());
+    g.id_value = g.app.game_id + (g.app.region.empty() ? "" : " (" + g.app.region + ")");
+}
+
+void create_main_menu() {
+    refresh_main_text();
+    static const char *const licenses_desc = "Dear ImGui (MIT), recomp-ui (MIT), SDL2 (zlib), wgpu-native (MIT / Apache-2.0), nlohmann/json (MIT), "
+                                             "Native File Dialog Extended (zlib). No game data is part of this program.";
+    static const char *const play_path_desc = "Type or paste the path of the disc image.";
+    static const char *const settings_desc = "Placeholder. Graphics, audio and input settings arrive in a later milestone.";
+    static const char *const mods_desc = "Placeholder. Mod support arrives in a later milestone.";
+    static const char *const quit_desc = "Close the program. Press twice.";
+    static recomp::Row rows[] = {
+        {kStart, "Play", "Start game", nullptr, recomp::RowKind::action},
+        {kDisc, "Play", "Disc image", nullptr, recomp::RowKind::info},
+        {kBrowse, "Play", "Choose disc image...", nullptr, recomp::RowKind::action},
+        {kPath, "Play", "Enter path...", play_path_desc, recomp::RowKind::action},
+        {kSettings, "Settings", "Settings", settings_desc, recomp::RowKind::info},
+        {kMods, "Mods", "Mods", mods_desc, recomp::RowKind::info},
+        {kAboutGame, "About", "Game", nullptr, recomp::RowKind::info},
+        {kAboutId, "About", "Game ID", nullptr, recomp::RowKind::info},
+        {kAboutVersion, "About", "Version", nullptr, recomp::RowKind::info},
+        {kAboutStorage, "About", "Saved in", nullptr, recomp::RowKind::info},
+        {kAboutLicenses, "About", "Licenses", nullptr, recomp::RowKind::info},
+        {kQuit, "Exit", "Quit", quit_desc, recomp::RowKind::action},
+    };
+    // the descriptions that change point at strings kept in g
+    rows[0].description = g.start_desc;
+    rows[1].description = g.disc_desc;
+    rows[2].description = g.browse_desc;
+    rows[9].description = g.storage_desc;
+    rows[10].description = licenses_desc;
+    recomp::Hooks hooks;
+    hooks.enabled = main_enabled;
+    hooks.value = main_value;
+    hooks.action = main_action;
+    hooks.visibility = main_visibility;
+    const std::string subtitle = g.app.subtitle.empty() ? g.app.game_id : g.app.subtitle;
+    g.main_menu = recomp::create_menu({g.app.title.c_str(), subtitle.c_str(), g.app.theme.c_str()}, rows, sizeof rows / sizeof rows[0], hooks);
+}
+
+// ---- the in-game menu
+
+bool game_enabled(void *, const char *key) { return std::strcmp(key, kReturnUnsaved) != 0 || g.return_failed; }
+
+bool game_action(void *, const char *key) {
+    if (!std::strcmp(key, recomp::key_return_to_menu)) {
+        g.action = Action::return_to_menu;
+        return true;
+    }
+    if (!std::strcmp(key, recomp::key_quit)) {
+        g.action = Action::quit;
+        return true;
+    }
+    if (!std::strcmp(key, kReturnUnsaved)) {
+        if (!recomp::confirm(g.game_menu, kReturnUnsaved, "Press again: unsaved progress is lost")) return false;
+        g.action = Action::return_without_saving;
+        return true;
+    }
+    return false;
+}
+
+// the open in-game menu holds the game: it pauses the emulation and Resume (or closing it) goes on
+void game_visibility(void *, bool open) {
+    if (open) ps2::request_pause(ps2::pause_menu);
+    else ps2::resume(ps2::pause_menu);
+}
+
+void create_game_menu() {
+    static recomp::Row extra[] = {
+        {kReturnUnsaved, "System", "Return without saving",
+         "Only after a failed save: go back to the main menu without the latest memory card changes.", recomp::RowKind::action},
+    };
+    recomp::Hooks hooks;
+    hooks.enabled = game_enabled;
+    hooks.action = game_action;
+    hooks.visibility = game_visibility;
+    g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused - settings have no effect yet", g.app.theme.c_str()}, extra, 1, hooks);
+}
+
+}
+
+namespace detail {
+SDL_Window *window() { return g.window; }
 }
 
 bool init(SDL_Window *window, const Options &options) {
@@ -220,7 +474,7 @@ bool init(SDL_Window *window, const Options &options) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
-    io.IniFilename = nullptr;  // settings belong to the configuration milestone, not next to the exe
+    io.IniFilename = nullptr;  // the program keeps its own configuration, nothing next to the exe
     io.LogFilename = nullptr;
     ImGui::StyleColorsDark();
     if (!ImGui_ImplSDL2_InitForOther(window)) {
@@ -236,23 +490,24 @@ bool init(SDL_Window *window, const Options &options) {
         ImGui::DestroyContext();
         return false;
     }
-    // the open menu holds the game: it pauses the emulation and Resume (or closing it) goes on
-    recomp::create_menu({"PS2 Recomp", "Paused - settings have no effect yet"}, [](bool open) {
-        if (open) ps2::request_pause(ps2::pause_menu);
-        else ps2::resume(ps2::pause_menu);
-    });
     g.window = window;
+    g.debug = options.debug_panel;
+    create_game_menu();
     g.active = true;
-    g.panel = options.start_visible;
+    g.panel = options.debug_panel && options.start_visible;
     ps2::set_present_overlay(overlay, nullptr);
-    std::fprintf(stderr, "[ui] ready: Dear ImGui %s over %s, %s; F1 panel, F2 recomp-ui menu\n", IMGUI_VERSION, backend_name(g.gpu.backend), format_name(g.gpu.surface_format));
+    std::fprintf(stderr, "[ui] ready: Dear ImGui %s over %s, %s; F2 in-game menu%s\n", IMGUI_VERSION, backend_name(g.gpu.backend), format_name(g.gpu.surface_format),
+                 g.debug ? ", F1 debug panel" : "");
     return true;
 }
 
 void shutdown() {
     if (!g.active) return;
     ps2::set_present_overlay(nullptr, nullptr);
-    recomp::destroy_menu();
+    g.main_visible = false;
+    recomp::destroy(g.main_menu);
+    recomp::destroy(g.game_menu);
+    g.main_menu = g.game_menu = nullptr;
     ImGui_ImplWGPU_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
@@ -265,7 +520,11 @@ bool active() { return g.active; }
 bool handle_event(const SDL_Event &e) {
     if (!g.active) return false;
     // PS2_UI_TRACE=1 prints the input events the UI sees (input tests)
+#ifdef PS2_TEST_HOOKS
     static const bool trace = std::getenv("PS2_UI_TRACE") != nullptr;
+#else
+    static const bool trace = false;
+#endif
     if (trace) {
         if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP)
             std::fprintf(stderr, "[ui] trace mouse button %d %s at %d,%d window %u\n", e.button.button, e.type == SDL_MOUSEBUTTONDOWN ? "down" : "up", e.button.x, e.button.y, e.button.windowID);
@@ -274,18 +533,34 @@ bool handle_event(const SDL_Event &e) {
         else if (e.type == SDL_TEXTINPUT)
             std::fprintf(stderr, "[ui] trace text \"%s\"\n", e.text.text);
     }
+    // the path dialog takes everything that is input, F11 aside
+    if (g.path_open) {
+        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11) return false;
+        ImGui_ImplSDL2_ProcessEvent(&e);
+        return e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_TEXTINPUT || e.type == SDL_TEXTEDITING || is_pointer(e) ||
+               e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP;
+    }
     if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-        if (e.key.keysym.scancode == SDL_SCANCODE_F1) {
+        if (e.key.keysym.scancode == SDL_SCANCODE_F1 && g.debug) {
             set_panel(!g.panel);
             return true;
         }
-        if (e.key.keysym.scancode == SDL_SCANCODE_F2) {
-            if (recomp::menu_open()) recomp::close_menu();
-            else recomp::open_menu();
+        if (e.key.keysym.scancode == SDL_SCANCODE_F2 && !g.main_visible) {
+            if (recomp::is_open(g.game_menu)) recomp::close(g.game_menu);
+            else recomp::open(g.game_menu);
             return true;
         }
     }
-    if (recomp::menu_open() && (menu_key(e) || menu_button(e))) return true;
+    recomp::Menu *menu = g.main_visible ? g.main_menu : (recomp::is_open(g.game_menu) ? g.game_menu : nullptr);
+    if (menu) {
+        if (menu_key(menu, e) || menu_button(menu, e)) return true;
+        // the mouse works the open menu through ImGui (its rows are ImGui selectables)
+        if (is_pointer(e)) {
+            ImGui_ImplSDL2_ProcessEvent(&e);
+            return true;
+        }
+        if (e.type == SDL_TEXTINPUT) return true;
+    }
     if (!g.panel) return false;
     ImGui_ImplSDL2_ProcessEvent(&e);
     const ImGuiIO &io = ImGui::GetIO();
@@ -301,8 +576,71 @@ bool handle_event(const SDL_Event &e) {
     }
 }
 
-bool captures_keyboard() { return g.active && (recomp::menu_open() || (g.panel && ImGui::GetIO().WantCaptureKeyboard)); }
+bool captures_keyboard() {
+    return g.active && (g.main_visible || g.path_open || recomp::is_open(g.game_menu) || (g.panel && ImGui::GetIO().WantCaptureKeyboard));
+}
 
-bool captures_pads() { return g.active && recomp::menu_open(); }
+bool captures_pads() { return g.active && (g.main_visible || g.path_open || recomp::is_open(g.game_menu)); }
+
+void set_app_info(const AppInfo &info) {
+    g.app = info;
+    refresh_main_text();
+}
+
+void show_main_menu() {
+    if (!g.active) return;
+    if (!g.main_menu) create_main_menu();
+    if (!g.main_menu) return;
+    g.main_visible = true;
+    recomp::open(g.main_menu);
+    // the menu is the whole screen: no dimming of a game picture behind it is needed
+    std::fprintf(stderr, "[ui] main menu shown\n");
+}
+
+void hide_main_menu() {
+    if (!g.main_visible) return;
+    g.main_visible = false;
+    recomp::close(g.main_menu);
+    close_path_entry();
+    std::fprintf(stderr, "[ui] main menu hidden\n");
+}
+
+bool main_menu_visible() { return g.main_visible; }
+
+void update_main_menu(const MainMenuState &state) {
+    g.main = state;
+    refresh_main_text();
+}
+
+Action take_action() {
+    const Action a = g.action;
+    g.action = Action::none;
+    return a;
+}
+
+std::string take_path() { return std::move(g.entered_path); }
+
+void open_path_entry(const std::string &initial) {
+    if (!g.active) return;
+    g.path_buffer = initial;
+    g.path_open = true;
+    g.path_focus = true;
+    ImGui::GetIO().ClearInputKeys();
+}
+
+void notify(const std::string &title, const std::string &body, int ms) {
+    recomp::Menu *menu = current_menu();
+    if (!menu) return;
+    recomp::set_toast(menu, title.c_str(), body.c_str());
+    g.toast_until = SDL_GetTicks64() + static_cast<std::uint64_t>(std::max(ms, 500));
+}
+
+void report_return_failed(const std::string &message) {
+    g.return_failed = true;
+    recomp::set_status(g.game_menu, "Memory card not saved");
+    notify("The memory card could not be saved", message + "\nTry again, or choose \"Return without saving\".", 10000);
+}
+
+void close_game_menu() { recomp::close(g.game_menu); }
 
 }

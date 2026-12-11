@@ -6,6 +6,11 @@
 #ifdef PS2_PROFILE
 #include "profile.hpp"
 #endif
+#ifdef PS2_UI
+#include "app/app.hpp"
+#include "app/manifest.hpp"
+#include "ps2/disc_check.hpp"
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +33,9 @@ int usage() {
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n"
+#ifdef PS2_UI
+                 "       ps2run [--menu]       the main menu: choose the disc image and start the game from it\n"
+#endif
                  "with --load-state, the frames of --frames, --press, --axis and --save-state count on from the snapshot's\n");
     return 2;
 }
@@ -62,6 +70,15 @@ std::filesystem::path learn_in_game_folder() {
 }
 
 int main(int argc, char **argv) {
+#ifdef PS2_UI
+    // a UI build without a game on the command line starts in its main menu
+    if (argc < 2 || (argc == 2 && !std::strcmp(argv[1], "--menu"))) {
+        register_generated_code();
+        register_generated_vu();
+        return app::run_main_menu();
+    }
+    if (argc == 2 && !std::strcmp(argv[1], "--no-menu")) return usage();
+#endif
     if (argc < 2) return usage();
     std::vector<std::string> args{argv[1]};
     [[maybe_unused]] bool window = false, fullscreen = false;
@@ -120,6 +137,15 @@ int main(int argc, char **argv) {
 #endif
     register_generated_code();
     register_generated_vu();
+#ifdef PS2_UI
+    // the command line start does not refuse a disc image, but says when it is not the build's
+    if (!ps2::g_options.disc_path.empty()) {
+        const app::Manifest manifest = app::load_manifest();
+        const ps2::disc_check::Report report = ps2::disc_check::inspect(ps2::g_options.disc_path, manifest.programs);
+        if (report.result != ps2::disc_check::Result::ok)
+            std::fprintf(stderr, "[disc] warning: %s\n", ps2::disc_check::describe(report, manifest.programs).c_str());
+    }
+#endif
     const auto emulate = [&]() -> int {
         std::uint32_t entry = 0;
         if (!ps2::load_elf(argv[1], entry)) {
