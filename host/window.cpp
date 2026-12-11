@@ -447,22 +447,39 @@ struct PaceTimer {
     }
 };
 
+// Frames leave on a steady clock. The audio device takes sound in blocks of 20 to 30 ms, too coarse to
+// time single frames by: pacing on the queue alone let frames go in pairs, two at once and then none.
+// The sound still queued steers the clock instead, a frame lasting at most 5 % longer or shorter, so
+// emulated time keeps to the device's clock and the queue stays near 80 ms. Far below that (after a
+// slow stretch) frames go unpaced until it has refilled, and a clock fallen behind starts afresh
+// rather than rushing frames to catch up.
 void pace() {
     const PaceTimer timer;
     const ps2::diag::Scope waiting(ps2::diag::emu_wait_pace);
+    const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
+    double period = frequency / (ps2::g_options.pal ? 50.0 : 60.0);
     if (g_audio) {
-        // The audio device clock paces emulation: wait while more than ~80 ms of sound is queued.
-        while (queued_audio_bytes() > 80 * kAudioBytesPerMs) SDL_Delay(1);
+        static double level = 80.0;
+        const double queued = queued_audio_bytes() / static_cast<double>(kAudioBytesPerMs);
+        level += (queued - level) * 0.05;
+        if (queued < 40.0) {
+            g_last = 0;
+            return;
+        }
+        period *= 1.0 + std::clamp((level - 80.0) * 0.002, -0.05, 0.05);
+    }
+    const std::uint64_t now = SDL_GetPerformanceCounter();
+    const auto ticks = static_cast<std::uint64_t>(period);
+    if (!g_last || now >= g_last + 2 * ticks) {
+        g_last = now;
         return;
     }
-    const std::uint64_t frequency = SDL_GetPerformanceFrequency();
-    const std::uint64_t period = frequency / (ps2::g_options.pal ? 50 : 60);
-    const std::uint64_t now = SDL_GetPerformanceCounter();
-    if (g_last && now - g_last < period) {
-        SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
-        g_last += period;
-    } else {
-        g_last = now;
+    const std::uint64_t deadline = g_last + ticks;
+    g_last = deadline;
+    const auto spin = static_cast<std::uint64_t>(frequency * 0.0015);
+    for (std::uint64_t t = now; t < deadline; t = SDL_GetPerformanceCounter()) {
+        if (deadline - t > spin) SDL_Delay(1);
+        else std::this_thread::yield();
     }
 }
 
