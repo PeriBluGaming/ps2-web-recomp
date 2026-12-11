@@ -6,6 +6,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(PS2_GENERATED "" CACHE PATH "Folder with the C++ generated for a game")
 
+if(WIN32)
+    # the CRT's "use fopen_s" deprecations; the code keeps the portable C functions
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+    # threads start with the stack the executable reserves, 1 MiB unless set;
+    # the emulation and VU threads get 16 MiB, as the web build gives them
+    add_link_options(LINKER:/STACK:16777216)
+endif()
+
 if(EMSCRIPTEN)
     add_compile_options(-msimd128 -mtail-call -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -pthread)
     add_link_options(-msimd128 -mtail-call -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -pthread)
@@ -72,7 +80,16 @@ target_include_directories(ps2runtime PRIVATE recomp)
 target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
 
 set(PS2_WGPU_DIR "${CMAKE_SOURCE_DIR}/third_party/wgpu-native" CACHE PATH "wgpu-native release folder")
-if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
+# the MSVC release of wgpu-native links through the import library of wgpu_native.dll
+if(WIN32)
+    set(PS2_WGPU_LIB "${PS2_WGPU_DIR}/lib/wgpu_native.dll.lib")
+else()
+    set(PS2_WGPU_LIB "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
+endif()
+if(NOT EMSCRIPTEN AND NOT EXISTS "${PS2_WGPU_LIB}")
+    message(STATUS "No wgpu-native at ${PS2_WGPU_LIB}: the native runner draws with the software rasterizer (scripts/fetch_wgpu.sh or, on Windows, scripts/port.py fetches it)")
+endif()
+if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_LIB}")
     set(PS2_GS_WGSL "${CMAKE_BINARY_DIR}/gs_wgsl.cpp")
     add_custom_command(OUTPUT "${PS2_GS_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/gs.wgsl -DOUT=${PS2_GS_WGSL} -DNAME=kGsShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
@@ -88,7 +105,14 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
         target_link_options(ps2runtime PUBLIC --use-port=emdawnwebgpu)
     else()
         target_include_directories(ps2runtime PRIVATE "${PS2_WGPU_DIR}/include")
-        target_link_libraries(ps2runtime PUBLIC "${PS2_WGPU_DIR}/lib/libwgpu_native.a" dl pthread m)
+        if(WIN32)
+            target_link_libraries(ps2runtime PUBLIC "${PS2_WGPU_LIB}")
+            # the runner and the tests are built beside the library and load the DLL from there
+            add_custom_command(TARGET ps2runtime POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PS2_WGPU_DIR}/lib/wgpu_native.dll" "${CMAKE_BINARY_DIR}")
+        else()
+            target_link_libraries(ps2runtime PUBLIC "${PS2_WGPU_LIB}" dl pthread m)
+        endif()
         if(APPLE)
             target_link_libraries(ps2runtime PUBLIC "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework CoreFoundation" "-framework IOKit" "-framework IOSurface" objc)
         endif()
@@ -151,5 +175,10 @@ if(PS2_GENERATED)
         target_sources(ps2run PRIVATE host/window.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         target_link_libraries(ps2run PRIVATE SDL2::SDL2)
+        if(WIN32)
+            add_custom_command(TARGET ps2run POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:ps2run> $<TARGET_FILE_DIR:ps2run>
+                COMMAND_EXPAND_LISTS)
+        endif()
     endif()
 endif()
