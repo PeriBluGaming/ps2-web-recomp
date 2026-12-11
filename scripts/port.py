@@ -287,6 +287,7 @@ def main():
     parser.add_argument('--pnach', action='append', default=[])
     parser.add_argument('--pnach-section', action='append', default=[])
     parser.add_argument('--state')
+    parser.add_argument('--title', default='', help='name the main menu of a UI build shows (default: the game id)')
     args = parser.parse_args()
 
     presses = args.press or ['300:start'] + ['%d:cross' % f for f in range(600, args.frames, 300)]
@@ -364,6 +365,13 @@ def main():
         helper('disc.py', 'extract', iso, disc_dir, other)
         executables += ['--program', os.path.join(disc_dir, other)]
         print('another executable it can start: ' + other)
+
+    # what the main menu of a UI build shows and checks a disc image against (no game data, only
+    # names and checksums); a patched or unpacked executable cannot be started from the disc alone
+    others = [os.path.relpath(executables[i + 1], disc_dir).replace(os.sep, '/') for i in range(0, len(executables), 2)]
+    external = elf != os.path.join(disc_dir, program)
+    helper('manifest.py', iso, os.path.join(generated, 'manifest.json'), '--title', args.title,
+           *[a for o in others for a in ('--program', o)], *(['--external-boot'] if external else []), capture=False)
 
     entries = os.path.join(game, 'entries.txt')
 
