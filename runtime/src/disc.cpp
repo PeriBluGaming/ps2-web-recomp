@@ -1,5 +1,6 @@
 #include "ps2/disc.hpp"
 
+#include "ps2/diag.hpp"
 #include "ps2/files.hpp"
 
 #include <algorithm>
@@ -119,6 +120,9 @@ bool is_open() { return static_cast<bool>(g_reader); }
 bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     if (!g_reader) return false;
     const std::size_t want = static_cast<std::size_t>(count) * kSector;
+    const diag::Scope timer(diag::disc_ns);
+    diag::add(diag::disc_reads, 1);
+    diag::add(diag::disc_bytes, want);
     const std::size_t got = g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want);
     if (got < want) std::memset(static_cast<std::uint8_t *>(out) + got, 0, want - got);
     return got > 0 || !count;

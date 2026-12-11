@@ -1,4 +1,5 @@
 #include "gpu.hpp"
+#include "ps2/diag.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 
@@ -842,6 +843,7 @@ void pump() {
 }
 
 void wait_until(const bool &flag) {
+    const diag::Scope timer(diag::gpu_wait);
     while (!flag) pump();
 }
 
@@ -1911,7 +1913,10 @@ bool present(const DisplaySource &src) {
     g_last_width = src.width;
     g_last_height = src.height;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
-    wgpuSurfaceGetCurrentTexture(g_surface, &st);
+    {
+        const diag::Scope timer(diag::gpu_acquire);
+        wgpuSurfaceGetCurrentTexture(g_surface, &st);
+    }
     if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
         if (st.texture) wgpuTextureRelease(st.texture);
         submit();
@@ -1921,8 +1926,12 @@ bool present(const DisplaySource &src) {
     WGPUTextureView target = wgpuTextureCreateView(st.texture, nullptr);
     submit(target);
 #ifndef __EMSCRIPTEN__
-    wgpuSurfacePresent(g_surface);
+    {
+        const diag::Scope timer(diag::gpu_present);
+        wgpuSurfacePresent(g_surface);
+    }
 #endif
+    diag::add(diag::render_presents, 1);
     wgpuTextureViewRelease(target);
     wgpuTextureRelease(st.texture);
     return true;

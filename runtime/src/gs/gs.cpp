@@ -8,6 +8,7 @@
 #include "gpu/gpu.hpp"
 #endif
 
+#include "ps2/diag.hpp"
 #include "ps2/state.hpp"
 #include "ps2/system.hpp"
 
@@ -929,6 +930,7 @@ void read_image(std::uint8_t *data, std::uint32_t qwords) {
     const std::uint32_t seen = g_downloads.load();
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(data);
     queue::post(queue::kDownload, qwords, 0, &target, sizeof target);
+    const diag::Scope timer(diag::emu_wait_readback);
     while (g_downloads.load() == seen) queue::wait(g_downloads, seen);
     remember(key, data, bytes);
 }
@@ -1242,6 +1244,7 @@ void post_present() {
     const DisplayRegs regs = display_regs();
     queue::post(queue::kPresent, 0, 0, &regs, sizeof regs);
     ++g_posted_presents;
+    const diag::Scope timer(diag::emu_wait_present);
     for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done);
 }
 
@@ -1419,6 +1422,7 @@ void state(ps2::state::Stream &s) {
     const std::uint32_t seen = g_state_done.load();
     const std::uintptr_t target = reinterpret_cast<std::uintptr_t>(&s);
     queue::post(queue::kState, 0, 0, &target, sizeof target);
+    const diag::Scope timer(diag::emu_wait_readback);
     while (g_state_done.load() == seen) queue::wait(g_state_done, seen);
     if (!g_state_error.empty()) throw std::runtime_error(g_state_error);
 }

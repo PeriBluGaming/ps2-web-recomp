@@ -1,3 +1,4 @@
+#include "ps2/diag.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/system.hpp"
 
@@ -509,6 +510,7 @@ void dispatch(Cpu &c, std::uint32_t, std::uint32_t depth) {
             [[clang::musttail]] return mu->function(c, mu->entries[(pc - other->base - mu->base) >> 2], depth);
         }
         record_miss(pc);
+        diag::add(diag::ee_interpreted, 1);
         if (interpreter_on()) [[clang::musttail]] return interpret(c, 0u, depth);
         char reason[64];
         std::snprintf(reason, sizeof reason, "missing code at 0x%08X (ra 0x%08X)", pc, c.r[31].w[0]);

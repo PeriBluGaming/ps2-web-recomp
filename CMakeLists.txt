@@ -55,6 +55,7 @@ add_library(ps2runtime STATIC
     runtime/src/hw.cpp
     runtime/src/cop.cpp
     runtime/src/disc.cpp
+    runtime/src/diag.cpp
     runtime/src/disc_check.cpp
     runtime/src/files.cpp
     runtime/src/sha256.cpp
@@ -122,6 +123,14 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_LIB}")
     endif()
 endif()
 
+# Performance and audio diagnostics (ps2/diag.hpp): counters in the runtime and the window host,
+# recorded into CSV files when PS2_DIAG names a folder. Off by default; a diagnostics build is a
+# separate build folder with this option on.
+option(PS2_DIAGNOSTICS "Compile in the performance and audio diagnostics (recorded with PS2_DIAG=<folder>)" OFF)
+if(PS2_DIAGNOSTICS)
+    target_compile_definitions(ps2runtime PRIVATE PS2_DIAGNOSTICS)
+endif()
+
 option(PS2_BUILD_TESTS "Build native synthetic runtime tests (no game data required)" OFF)
 if(PS2_BUILD_TESTS AND NOT EMSCRIPTEN)
     enable_testing()
@@ -169,6 +178,16 @@ if(PS2_GENERATED)
 
     add_executable(ps2run host/main.cpp)
     target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
+    if(PS2_DIAGNOSTICS)
+        target_compile_definitions(ps2run PRIVATE PS2_DIAGNOSTICS)
+        # the start script for a personal test run goes next to the program
+        if(WIN32)
+            configure_file(scripts/diagnostics/start-diagnostics.bat ${CMAKE_CURRENT_BINARY_DIR}/start-diagnostics.bat COPYONLY)
+        else()
+            file(COPY scripts/diagnostics/start-diagnostics.sh DESTINATION ${CMAKE_CURRENT_BINARY_DIR}
+                 FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+        endif()
+    endif()
     if(WIN32)
         # application manifest: UTF-8 as the process code page (file names from the command line,
         # the file dialog and drag and drop all arrive as UTF-8), long paths. CMake hands .manifest

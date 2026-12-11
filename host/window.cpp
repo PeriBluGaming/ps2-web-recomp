@@ -1,5 +1,6 @@
 #include "window.hpp"
 
+#include "ps2/diag.hpp"
 #include "ps2/system.hpp"
 
 #ifdef _WIN32
@@ -296,7 +297,13 @@ void poll() {
             g_close_requested = true;
             ps2::halt("window closed");
         }
+        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F9 && !e.key.repeat && ps2::diag::enabled()) {
+            // diagnostics: the player marks a stutter or a sound fault they noticed
+            ps2::diag::mark("user");
+            std::fprintf(stderr, "[diag] marked by the player at frame %llu\n", static_cast<unsigned long long>(ps2::frames_run()));
+        }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
+            ps2::diag::mark("fullscreen");
             const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
             SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
             SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
@@ -306,6 +313,7 @@ void poll() {
             g_windowed_h = e.window.data2;
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
+            ps2::diag::mark("resize");
             int w = 0, h = 0;
 #ifdef __APPLE__
             SDL_Metal_GetDrawableSize(g_window, &w, &h);
@@ -375,6 +383,14 @@ void audio_callback(void *, Uint8 *stream, int len) {
     std::int16_t *out = reinterpret_cast<std::int16_t *>(stream);
     const std::size_t frames = static_cast<std::size_t>(len) / 4;
     AudioRing &r = g_ring;
+    std::size_t underrun = 0, sounded = 0;
+    if (ps2::diag::enabled()) {
+        static std::uint64_t last = 0;
+        if (!last) ps2::diag::register_thread("audio");
+        const std::uint64_t now = ps2::diag::now_ns();
+        if (last) ps2::diag::peak(ps2::diag::peak_audio_gap, now - last);
+        last = now;
+    }
     for (std::size_t i = 0; i < frames; ++i) {
         if (r.preroll && !r.paused) {
             if (r.size >= AudioRing::kPreroll || r.prerolled >= AudioRing::kPrerollLimit) r.preroll = false;
@@ -389,13 +405,18 @@ void audio_callback(void *, Uint8 *stream, int len) {
         r.gain = r.paused ? std::max(0.0f, r.gain - out_step) : std::min(1.0f, r.gain + AudioRing::kFadeStep);
         if (!r.size) {
             out[i * 2] = out[i * 2 + 1] = 0;
+            if (!r.paused) ++underrun;
             continue;
         }
+        ++sounded;
         for (int c = 0; c < 2; ++c) out[i * 2 + c] = static_cast<std::int16_t>(static_cast<float>(r.samples[r.read * 2 + c]) * r.gain);
         r.read = (r.read + 1) % AudioRing::kFrames;
         --r.size;
     }
     if (g_audio_record) std::fwrite(stream, 1, static_cast<std::size_t>(len), g_audio_record);
+    ps2::diag::add(ps2::diag::audio_callbacks, 1);
+    ps2::diag::add(ps2::diag::audio_underrun, underrun);
+    ps2::diag::add(ps2::diag::audio_out, sounded);
 }
 
 Uint32 queued_audio_bytes() {
@@ -428,6 +449,7 @@ struct PaceTimer {
 
 void pace() {
     const PaceTimer timer;
+    const ps2::diag::Scope waiting(ps2::diag::emu_wait_pace);
     if (g_audio) {
         // The audio device clock paces emulation: wait while more than ~80 ms of sound is queued.
         while (queued_audio_bytes() > 80 * kAudioBytesPerMs) SDL_Delay(1);
@@ -498,6 +520,7 @@ void show_speed() {
     ++frames;
     const double seconds = static_cast<double>(now - start) / static_cast<double>(SDL_GetPerformanceFrequency());
     if (seconds < 1.0) return;
+    ps2::diag::sample_second(ps2::gpu_busy_ms());
     const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms(), emu = emu_idle(), vu = ps2::vu_thread_idle_ms(), gs = ps2::thread_waited_ms(2);
     const std::uint64_t interpreted = ps2::vu1_interpreted_calls();
     char title[256];
@@ -520,7 +543,13 @@ void show_speed() {
     gpu_start = gpu;
 }
 
+// diagnostics: one record per emulated frame, on the emulation thread
+void diag_frame() {
+    if (ps2::diag::enabled()) ps2::diag::frame(g_audio ? queued_audio_bytes() / static_cast<double>(kAudioBytesPerMs) : 0.0, !running());
+}
+
 void on_vblank() {
+    diag_frame();
     show_speed();
     poll();
     present();
@@ -537,12 +566,16 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
             r.samples[at * 2 + 1] = samples[i * 2 + 1];
         }
         r.size += frames;
+        ps2::diag::add(ps2::diag::audio_in, frames);
+    } else {
+        ps2::diag::add(ps2::diag::audio_dropped, frames);
     }
     SDL_UnlockAudioDevice(g_audio);
 }
 
 // Runs on the emulation thread as it stops and before it goes on again.
 void on_pause(bool paused) {
+    ps2::diag::mark(paused ? "pause" : "resume");
     pause_audio(paused);
     if (!paused) g_last = 0;  // the frame timer starts afresh instead of catching up the pause
 }
@@ -768,6 +801,8 @@ int run_game(const std::function<int()> &emulate) {
     leave_menu();
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     ps2::g_options.on_pause = on_pause;
+    ps2::diag::start();
+    ps2::diag::register_thread("main");
 #ifdef PS2_TEST_HOOKS
     g_pause_test.parse(std::getenv("PS2_PAUSE_TEST"));
 #endif
@@ -784,6 +819,7 @@ int run_game(const std::function<int()> &emulate) {
             if (const int wait = show_again()) SDL_Delay(static_cast<Uint32>(wait));
         };
         const int result = emulate();
+        ps2::diag::stop();
         save_cards_at_end();
 #ifdef PS2_UI
         ps2ui::shutdown();
@@ -794,6 +830,7 @@ int run_game(const std::function<int()> &emulate) {
         return result;
     }
     ps2::g_options.on_vblank = [] {
+        diag_frame();
         ps2::post_present();
         pace();
     };
@@ -805,6 +842,7 @@ int run_game(const std::function<int()> &emulate) {
     std::atomic<bool> done{false};
     int result = 0;
     std::thread emulation([&] {
+        ps2::diag::register_thread("emulation");
         result = emulate();
         done.store(true);
         ps2::wake_render_thread();
@@ -814,7 +852,12 @@ int run_game(const std::function<int()> &emulate) {
         poll();
         g_pause_test.step();
         game_actions();
-        if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) != ps2::Rendered::idle) continue;
+        ps2::Rendered rendered;
+        {
+            const ps2::diag::Scope busy(ps2::diag::render_busy);
+            rendered = ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0);
+        }
+        if (rendered != ps2::Rendered::idle) continue;
         // pending GPU work is drained first; only then is the last whole frame shown again
         if (ps2::pause_state() == ps2::PauseState::paused) {
             if (const int wait = show_again()) ps2::wait_render_work(std::min(wait, 4));
@@ -824,6 +867,7 @@ int run_game(const std::function<int()> &emulate) {
         }
     }
     emulation.join();
+    ps2::diag::stop();
     save_cards_at_end();
 #ifdef PS2_UI
     ps2ui::shutdown();

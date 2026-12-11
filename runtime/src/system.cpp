@@ -1,4 +1,5 @@
 #include "dmac.hpp"
+#include "ps2/diag.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
@@ -320,6 +321,7 @@ void sync_vu_thread() {
     if (!gs::queue::vu_active()) return;
     const std::uint32_t seen = g_vu_fence.load();
     gs::queue::vu().post(gs::queue::kVuFence, 0, 0, nullptr, 0);
+    const diag::Scope timer(diag::emu_wait_vu_sync);
     while (g_vu_fence.load() == seen) gs::queue::wait(g_vu_fence, seen);
 }
 
@@ -641,6 +643,7 @@ std::uint64_t vu1_interpreted_calls() { return vu::interpreted_calls(); }
 
 void run_vu_thread() {
     gs::queue::role() = gs::queue::Role::Vu;
+    diag::register_thread("vu");
     gs::queue::Ring &in = gs::queue::vu();
     for (;;) {
         gs::queue::Header h;

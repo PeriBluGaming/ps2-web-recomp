@@ -1,5 +1,7 @@
 #include "queue.hpp"
 
+#include "ps2/diag.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <climits>
@@ -113,7 +115,10 @@ void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *d
             break;
         }
         producer_waiting_.store(1);
-        if (head + pad + need - tail_.load() > capacity_) wait(freed_, seen);
+        if (head + pad + need - tail_.load() > capacity_) {
+            const diag::Scope timer(g_role == Role::Vu ? diag::vu_wait_ring : diag::emu_wait_ring);
+            wait(freed_, seen);
+        }
     }
     std::uint8_t *at = buffer_.get() + head % capacity_;
     const Header h{type, bytes, arg0, arg1};
@@ -166,6 +171,7 @@ void Ring::wait_for_work(int timeout_ms) {
         return;
     }
     const WaitTimer timer;
+    const diag::Scope idle(g_role == Role::Vu ? diag::vu_idle : diag::render_idle);
 #ifdef __EMSCRIPTEN__
     if (emscripten_is_main_browser_thread()) ps2_wait_async(&posted_, seen, timeout_ms);
     else emscripten_futex_wait(&posted_, seen, timeout_ms);
