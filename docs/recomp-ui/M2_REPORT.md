@@ -15,7 +15,7 @@ Meilenstein M2: Das Spiel lässt sich sicher anhalten und fortsetzen, und das le
 - **Audio** wird in 5 ms aus- und nach der Pause wieder eingeblendet. In den Dauertests im Rennen waren 120 von 120 Übergängen in beiden Richtungen frei von Sprüngen. Es gibt keine beschleunigte Wiedergabe.
 - **Getestet** wurde mit über 500 Pause/Resume-Zyklen im Endstand (über 1500 während der Entwicklung) auf Vulkan und DirectX 12, mit GPU-Validierung. Dabei gab es keine Validierungsfehler, keine Speicherlecks und keinen Performanceverlust. Headless-Builds verhalten sich bitgenau wie vorher.
 - **Zwei bekannte offene Probleme** werden später separat untersucht (Abschnitt 13.1): gelegentliche Audio-Unterläufe, die es schon vor M2 gab, und sporadische Performance-Einbrüche mit unbekannter Ursache. Weitere Einschränkungen stehen in Abschnitt 13.2.
-- **M2 ist gesichert** in vier lokalen Commits (Abschnitt 2.3), ohne Push.
+- **M2 ist gesichert** in fünf lokalen Commits (Abschnitt 2.3), ohne Push.
 
 ---
 
@@ -43,14 +43,15 @@ Meilenstein M2: Das Spiel lässt sich sicher anhalten und fortsetzen, und das le
 
 ### 2.3 Sicherung von M2
 
-Nach der Freigabe wurden die M2-Änderungen in vier lokalen Commits gesichert, ebenfalls mit der PeriBluGaming-Identität:
+Nach der Freigabe wurden die M2-Änderungen in fünf lokalen Commits gesichert, ebenfalls mit der PeriBluGaming-Identität:
 
 | Commit | Inhalt |
 |---|---|
 | `11cbd6a` | Runtime: Pause-Halter, Anhalten an der Sicherungsstelle, `present_paused_frame()` |
 | `4fe7eaa` | Host: Neudarstellung während der Pause, Audio-Ringpuffer mit Blenden, Eingabesperre, `PS2_PAUSE_TEST`, `PS2_AUDIO_RECORD` |
 | `c464d2a` | ps2ui: Das Menü pausiert, F11 geht durch, README |
-| (dieser Bericht) | `docs/recomp-ui/M2_REPORT.md` |
+| `c79f034` | dieser Bericht, `docs/recomp-ui/M2_REPORT.md` |
+| `210e8af` | Nachtrag: Der Bericht war mit CRLF committet und verwendet jetzt LF wie die übrigen Berichte (nur Zeilenenden, kein inhaltlicher Unterschied) |
 
 Jeder Zwischenstand wurde einzeln gebaut, unter Windows mit und ohne UI, jeweils ohne Warnungen. Der Pre-Push-Guard prüft auch diese Commits ohne Funde (`--audit 25712de..HEAD`). Er blieb unverändert. Fünf Dateien, die im Arbeitsverzeichnis nur durch CRLF-Zeilenenden abwichen (`.gitignore` und vier Berichte), wurden auf den LF-Stand des Repositories zurückgesetzt und sind nicht Teil der Commits.
 
