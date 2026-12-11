@@ -419,6 +419,13 @@ bool reads_own_word(const std::uint32_t *rec, const std::uint32_t *setup) {
     return ox == 0 && (tpsm == fpsm || (wide(fpsm) && wide(tpsm)));
 }
 
+// A 24-bit frame never changes the top byte of its words (write_frame keeps it), and PSMT8H, PSMT4HL and PSMT4HH
+// read nothing but that byte. Games keep such textures in the unused byte of their frame buffer, so a draw reading
+// one depends on nothing the batch drew into that frame, even where the pages are the same.
+bool reads_untouched_byte(std::uint32_t fpsm, std::uint32_t tpsm) {
+    return fpsm == PSMCT24 && (tpsm == PSMT8H || tpsm == PSMT4HL || tpsm == PSMT4HH);
+}
+
 bool read_rect(const std::uint32_t *rec, const std::uint32_t *setup, int &u0, int &v0, int &u1, int &v1) {
     const int tw = std::max(1 << (setup[15] & 0xFFu), static_cast<int>(setup[18] >> 16) + 1), th = std::max(1 << (setup[15] >> 8), static_cast<int>(setup[19] >> 16) + 1);
     u0 = v0 = 0;
@@ -534,7 +541,7 @@ std::uint32_t snapshot_batch(std::uint32_t prims, std::uint32_t &lo, std::uint32
             shared.add(std::max(t.lo, z.lo), std::min(t.hi, z.hi));
             rect = false;
         }
-        if (!t.overlaps(fb.lo, fb.hi)) continue;
+        if (!t.overlaps(fb.lo, fb.hi) || reads_untouched_byte(b.fpsm, setup[14])) continue;
         shared.add(std::max(t.lo, fb.lo), std::min(t.hi, fb.hi));
         std::uint32_t tpw, tph;
         page_size(setup[14], tpw, tph);
@@ -1510,7 +1517,8 @@ void draw(const State &st, const Vertex *v, int count) {
                     const Range used = region(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3]);
                     const bool small = rect[2] - rect[0] < 64 && rect[3] - rect[1] < 64;
                     const bool cached = b.texflushes == g_texflushes && small && shares_frame(setup, b);
-                    const bool frame = !cached && (shares_frame(setup, b) ? drawn_under(b, rect) : used.overlaps(b.fb_range.lo, b.fb_range.hi));
+                    const bool frame = !cached && !reads_untouched_byte(b.fpsm, setup[14]) &&
+                                       (shares_frame(setup, b) ? drawn_under(b, rect) : used.overlaps(b.fb_range.lo, b.fb_range.hi));
                     if (frame || (b.zwrite && used.overlaps(b.z_range.lo, b.z_range.hi))) emit_all();
                 }
             }
