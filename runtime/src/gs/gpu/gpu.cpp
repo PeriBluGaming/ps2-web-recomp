@@ -478,35 +478,67 @@ struct Decode {
 };
 std::vector<Decode> g_decodes;
 
+// Converting a texture costs a pass over all its texels; it pays off only when the batch samples it at
+// least that often. A batch of many small sprites, each with its own texture (Wild Wild Racing draws
+// thousands of 64x64 sprites from 128x128 textures per frame), reads its textures directly instead of
+// paying one decode dispatch per texture. Setups with the same texture share one decode and their area.
+std::uint64_t decode_key(const std::uint32_t *w) {
+    static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
+    std::uint64_t h = 1469598103934665603ull ^ (w[0] & 32768u);
+    for (int k : kKey) h = (h ^ w[k]) * 1099511628211ull;
+    return h;
+}
+
+bool same_texture(const std::uint32_t *a, const std::uint32_t *w) {
+    static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
+    bool same = (a[0] & 32768u) == (w[0] & 32768u);
+    for (int k : kKey) same = same && a[k] == w[k];
+    return same;
+}
+
 void plan_decodes(std::uint32_t prims) {
     Batch &b = g_batch;
     g_decodes.clear();
     if (!g_decode || prims <= kDecodePrims) return;
     const std::uint32_t setups = static_cast<std::uint32_t>(b.setups.size() / kSetupWords);
-    static const int kKey[] = {12, 13, 14, 15, 16, 17, 20, 22};
+    // pixels each texture is drawn onto in this batch (bounding boxes, an upper bound of the samples)
+    static std::unordered_map<std::uint64_t, std::uint64_t> area;
+    static std::unordered_map<std::uint64_t, std::uint32_t> decoded;  // key -> index into g_decodes
+    static std::vector<std::uint64_t> keys;
+    area.clear();
+    decoded.clear();
+    keys.assign(setups, 0);
+    for (std::uint32_t i = 0; i < setups; ++i) {
+        const std::uint32_t *w = b.setups.data() + i * kSetupWords;
+        if (w[0] & 2u) keys[i] = decode_key(w);
+    }
+    for (std::uint32_t i = 0; i < prims; ++i) {
+        const std::uint32_t setup = b.prims[i * kPrimWords];
+        if (!(b.setups[setup * kSetupWords] & 2u)) continue;
+        const std::uint32_t lo = b.boxes[i * 2], hi = b.boxes[i * 2 + 1];
+        const std::uint64_t w = (hi & 0xFFFFu) - (lo & 0xFFFFu) + 1, h = (hi >> 16) - (lo >> 16) + 1;
+        area[keys[setup]] += w * h;
+    }
     for (std::uint32_t i = 0; i < setups; ++i) {
         std::uint32_t *w = b.setups.data() + i * kSetupWords;
         if (!(w[0] & 2u)) continue;
-        bool shared = false;
-        for (const Decode &d : g_decodes) {
-            const std::uint32_t *o = b.setups.data() + d.setup * kSetupWords;
-            bool same = (o[0] & 32768u) == (w[0] & 32768u);
-            for (int k : kKey) same = same && o[k] == w[k];
-            if (same) {
+        if (const auto it = decoded.find(keys[i]); it != decoded.end()) {
+            const Decode &d = g_decodes[it->second];
+            if (same_texture(b.setups.data() + d.setup * kSetupWords, w)) {
                 w[24] = d.offset;
-                shared = true;
-                break;
+                continue;
             }
         }
-        if (shared) continue;
         const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
         const std::uint32_t mu = (w[7] >> 24) & 3u, mv = (w[7] >> 26) & 3u;
         const auto inside = [](std::uint32_t mode, std::uint32_t region, std::uint32_t size) { return mode < 2 || ((region & 0x3FFu) < (1u << size) && (region >> 16) < (1u << size)); };
         if (!inside(mu, w[18], tw) || !inside(mv, w[19], th)) continue;
         const std::uint32_t words = 1u << (tw + th);
+        if (area[keys[i]] < words) continue;
         if (g_decoded_used + words > kDecodedWords) continue;
         if (g_scale > 1 && rendered(pages(w[12], w[13], w[14], 0, 0, (1 << tw) - 1, (1 << th) - 1))) continue;
         w[24] = g_decoded_used;
+        decoded.emplace(keys[i], static_cast<std::uint32_t>(g_decodes.size()));
         g_decodes.push_back({i, g_decoded_used, words});
         g_decoded_used += words;
     }
