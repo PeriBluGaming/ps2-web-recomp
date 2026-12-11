@@ -10,6 +10,15 @@ Kennzeichnung im gesamten Bericht:
 
 Zeilenangaben mit „~“ sind ungefähr. Sie beziehen sich auf die in Abschnitt 2 genannten Commits und können sich bei späteren Änderungen verschieben.
 
+> **Nachtrag zur Nummerierung (Entscheidung E1 aus `M3_PLAN.md`):** Die Meilensteine werden seit M3 fortlaufend nach der tatsächlichen Reihenfolge gezählt. Der Text dieses Berichts bleibt unverändert und verwendet die ursprünglichen Nummern.
+>
+> | Dieser Bericht | Inhalt | Umsetzung |
+> |---|---|---|
+> | M0–M2 | Seams, Overlay, Pause | M0–M2 (`M0_M1_REPORT.md`, `M2_REPORT.md`) |
+> | M3 | Pause-Menü | teilweise in M2; die Rückkehr zum Hauptmenü in M3 |
+> | M8 | Hauptmenü und Lebenszyklus | **M3** (`M3_PLAN.md`, `M3_REPORT.md`), mit dem Fundament der Konfiguration aus M4 |
+> | M4–M7, M9 | Konfiguration, Einstellungen, Mods | offen; Nummern werden bei der Planung vergeben |
+
 ---
 
 ## 1. Executive Summary
