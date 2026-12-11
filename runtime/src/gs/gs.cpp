@@ -1256,6 +1256,12 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
     for (std::uint32_t n = 1; queue::render().peek(h, payload); ++n) {
         if (!(n & 7u) && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() > budget_ms) return Rendered::busy;
         bool presented = false;
+#ifdef PS2_DIAGNOSTICS
+        static const char *const kSlow[] = {"slow_wrap", "slow_gif", "slow_gif_reset", "slow_reset", "slow_soft_reset",
+                                            "slow_vblank", "slow_present", "slow_download", "slow_vif1", "slow_vif1_write",
+                                            "slow_vu_reset", "slow_state", "slow_vu_fence", "slow_download_async", "slow_path3_idle"};
+        const diag::SlowStep step(h.type < std::size(kSlow) ? kSlow[h.type] : "slow_command");
+#endif
         switch (h.type) {
         case queue::kGif: gif::render(static_cast<int>(h.arg0), payload, h.arg1); break;
         case queue::kGifReset: gif::render_reset(); break;

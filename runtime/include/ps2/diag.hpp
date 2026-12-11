@@ -80,6 +80,22 @@ private:
     std::uint64_t start_;
 };
 
+// Marks the current frame with the label when the time from construction to destruction is
+// over 30 ms (PS2_DIAG_SLOW_MS), so a stall in events.csv names the step on another thread that took the time.
+class SlowStep {
+public:
+    explicit SlowStep(const char *label) : label_(label), start_(enabled() ? now_ns() : 0) {}
+    ~SlowStep();
+    SlowStep(const SlowStep &) = delete;
+    SlowStep &operator=(const SlowStep &) = delete;
+
+private:
+    const char *label_;
+    std::uint64_t start_;
+};
+// A SlowStep for the rest of the block; without diagnostics nothing, not even the label.
+#define PS2_DIAG_SLOW_STEP(name, label) const ::ps2::diag::SlowStep name(label)
+
 // Starts recording into the folder PS2_DIAG names, if set; the host calls it once.
 void start();
 // Writes what is left and closes the files.
@@ -109,6 +125,7 @@ inline void frame(double, bool) {}
 inline void mark(const char *) {}
 inline void register_thread(const char *) {}
 inline void sample_second(double) {}
+#define PS2_DIAG_SLOW_STEP(name, label) static_cast<void>(0)
 
 #endif
 

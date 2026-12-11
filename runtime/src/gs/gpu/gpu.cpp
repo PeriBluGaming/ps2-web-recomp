@@ -1004,9 +1004,12 @@ void submit(WGPUTextureView present_view, bool blit) {
         profile_submit();
         return;
     }
-    ensure_capacity();
-    wgpuQueueWriteBuffer(g_queue, g_data, 0, g_arena.data(), g_arena.size() * 4);
-    wgpuQueueWriteBuffer(g_queue, g_params, 0, g_param_records.data(), g_param_records.size() * kParamStride);
+    {
+        PS2_DIAG_SLOW_STEP(step, "slow_upload");
+        ensure_capacity();
+        wgpuQueueWriteBuffer(g_queue, g_data, 0, g_arena.data(), g_arena.size() * 4);
+        wgpuQueueWriteBuffer(g_queue, g_params, 0, g_param_records.data(), g_param_records.size() * kParamStride);
+    }
     if (g_query_ready) {
         const void *mapped = wgpuBufferGetConstMappedRange(g_query_read, 0, 16);
         if (mapped) {
@@ -1074,9 +1077,12 @@ void submit(WGPUTextureView present_view, bool blit) {
         wgpuRenderPassEncoderEnd(rp);
         wgpuRenderPassEncoderRelease(rp);
     }
-    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
-    wgpuQueueSubmit(g_queue, 1, &cmd);
-    wgpuCommandBufferRelease(cmd);
+    {
+        PS2_DIAG_SLOW_STEP(step, "slow_submit");
+        WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+        wgpuQueueSubmit(g_queue, 1, &cmd);
+        wgpuCommandBufferRelease(cmd);
+    }
     wgpuCommandEncoderRelease(enc);
     if (measure) {
         g_query_pending = true;
@@ -1936,7 +1942,10 @@ void set_overlay(void (*overlay)(void *pass, std::uint32_t width, std::uint32_t 
 
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
-    flush_all();
+    {
+        PS2_DIAG_SLOW_STEP(step, "slow_flush");
+        flush_all();
+    }
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
@@ -1955,6 +1964,7 @@ bool present(const DisplaySource &src) {
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     {
         const diag::Scope timer(diag::gpu_acquire);
+        PS2_DIAG_SLOW_STEP(step, "slow_acquire");
         wgpuSurfaceGetCurrentTexture(g_surface, &st);
     }
     if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
@@ -1968,6 +1978,7 @@ bool present(const DisplaySource &src) {
 #ifndef __EMSCRIPTEN__
     {
         const diag::Scope timer(diag::gpu_present);
+        PS2_DIAG_SLOW_STEP(step, "slow_surface_present");
         wgpuSurfacePresent(g_surface);
     }
 #endif

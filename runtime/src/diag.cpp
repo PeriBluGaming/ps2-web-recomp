@@ -498,6 +498,16 @@ void mark(const char *label) {
     g_marks += label;
 }
 
+SlowStep::~SlowStep() {
+    // PS2_DIAG_SLOW_MS overrides the 30 ms threshold
+    static const std::uint64_t threshold = [] {
+        const char *ms = std::getenv("PS2_DIAG_SLOW_MS");
+        const double v = ms ? std::atof(ms) : 0.0;
+        return static_cast<std::uint64_t>((v > 0.0 ? v : 30.0) * 1e6);
+    }();
+    if (start_ && now_ns() - start_ > threshold) mark(label_);
+}
+
 void register_thread(const char *name) {
     Thread t;
     t.name = name;
