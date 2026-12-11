@@ -22,7 +22,7 @@ Native File Dialog Extended
 ```powershell
 cmake -S . -B build/native-<name>-ui -G Ninja -DCMAKE_BUILD_TYPE=Release `
   -DCMAKE_CXX_COMPILER=<llvm>/bin/clang++.exe -DCMAKE_C_COMPILER=<llvm>/bin/clang.exe `
-  -DCMAKE_PREFIX_PATH=<vcpkg>/installed/x64-windows `
+  -DCMAKE_RC_COMPILER=<llvm>/bin/llvm-rc.exe -DCMAKE_PREFIX_PATH=<vcpkg>/installed/x64-windows `
   -DPS2_GENERATED=<checkout>/generated/<name> -DPS2_UI=ON
 ninja -C build/native-<name>-ui ps2run
 ```
