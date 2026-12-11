@@ -30,6 +30,7 @@ public:
     void wake();
 
 private:
+    void wake_consumer();
     std::unique_ptr<std::uint8_t[]> buffer_;
     std::uint64_t capacity_ = 0;
     alignas(64) std::atomic<std::uint64_t> head_{0};
