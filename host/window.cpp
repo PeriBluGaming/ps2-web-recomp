@@ -15,6 +15,9 @@
 #endif
 #include <SDL.h>
 #include <SDL_syswm.h>
+#ifdef PS2_UI
+#include "ps2ui/ps2ui.hpp"
+#endif
 #ifdef __APPLE__
 #include <SDL_metal.h>
 #include <mach/mach.h>
@@ -170,6 +173,38 @@ void open_pad(int device) {
         }
 }
 
+#ifdef PS2_UI
+bool ui_keyboard() { return ps2ui::captures_keyboard(); }
+bool ui_pads() { return ps2ui::captures_pads(); }
+#else
+bool ui_keyboard() { return false; }
+bool ui_pads() { return false; }
+#endif
+
+// A key or controller button pressed while the UI took it stays away from the game until it is
+// released, even when the UI lets go in between (Enter that leaves a text field, a menu closed
+// with a held button).
+bool g_ui_keys[SDL_NUM_SCANCODES] = {};
+bool g_ui_buttons[2][SDL_CONTROLLER_BUTTON_MAX] = {};
+
+#ifdef PS2_UI
+int pad_port(SDL_JoystickID id) {
+    for (int port = 0; port < 2; ++port)
+        if (g_pads[port] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[port])) == id) return port;
+    return -1;
+}
+
+void note_ui_owned(const SDL_Event &e, bool taken) {
+    if (e.type == SDL_KEYDOWN && taken) g_ui_keys[e.key.keysym.scancode] = true;
+    if (e.type == SDL_KEYUP) g_ui_keys[e.key.keysym.scancode] = false;
+    if (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP) {
+        const int port = pad_port(e.cbutton.which);
+        if (port >= 0 && e.cbutton.button < SDL_CONTROLLER_BUTTON_MAX)
+            g_ui_buttons[port][e.cbutton.button] = e.type == SDL_CONTROLLERBUTTONDOWN && taken;
+    }
+}
+#endif
+
 void poll_port(int port) {
     static bool plugged[2] = {};
     SDL_GameController *pad = g_pads[port];
@@ -180,10 +215,11 @@ void poll_port(int port) {
     std::uint16_t pressed = 0;
     std::uint8_t l2 = 0xFF, r2 = 0xFF;
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
-    if (port == 0) {
+    // while the UI holds the keyboard or the controllers the game sees them released
+    if (port == 0 && !ui_keyboard()) {
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
         for (const KeyBinding &b : kKeys)
-            if (keys[b.key]) pressed |= b.button;
+            if (keys[b.key] && !g_ui_keys[b.key]) pressed |= b.button;
         if (keys[SDL_SCANCODE_J]) lx = 0x00;
         if (keys[SDL_SCANCODE_L]) lx = 0xFF;
         if (keys[SDL_SCANCODE_I]) ly = 0x00;
@@ -193,9 +229,9 @@ void poll_port(int port) {
         if (keys[SDL_SCANCODE_8] || keys[SDL_SCANCODE_KP_8]) ry = 0x00;
         if (keys[SDL_SCANCODE_5] || keys[SDL_SCANCODE_KP_5]) ry = 0xFF;
     }
-    if (pad) {
+    if (pad && !ui_pads()) {
         for (const PadBinding &b : kPadButtons)
-            if (SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
+            if (SDL_GameControllerGetButton(pad, b.button) && !g_ui_buttons[port][b.button]) pressed |= b.mask;
         const auto trigger = [&](SDL_GameControllerAxis a, std::uint16_t bit, std::uint8_t &pressure) {
             const int v = SDL_GameControllerGetAxis(pad, a);
             if (v <= 2000 || (pressed & bit)) return;
@@ -215,6 +251,11 @@ void poll_port(int port) {
                                 (static_cast<std::uint64_t>(ly) << 40) | (static_cast<std::uint64_t>(l2) << 48) | (static_cast<std::uint64_t>(r2) << 56);
     if (state == last[port]) return;
     last[port] = state;
+#ifdef PS2_UI
+    // PS2_UI_TRACE=1: what reaches the emulated pad, to check that UI input stays out of the game
+    static const bool trace = std::getenv("PS2_UI_TRACE") != nullptr;
+    if (trace) std::fprintf(stderr, "[window] pad %d buttons %04x\n", port, pressed);
+#endif
     ps2::set_pad_pressure(8, l2, port);
     ps2::set_pad_pressure(9, r2, port);
     ps2::set_pad_buttons(pressed, port);
@@ -227,6 +268,11 @@ void poll_port(int port) {
 void poll() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+#ifdef PS2_UI
+        const bool taken = ps2ui::handle_event(e);
+        note_ui_owned(e, taken);
+        if (taken) continue;
+#endif
         if (e.type == SDL_QUIT) ps2::halt("window closed");
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
             const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
@@ -438,10 +484,23 @@ int run_window(const std::function<int()> &emulate) {
     g_gpu_present = attach_gpu();
     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
     if (!g_gpu_present && !create_renderer()) return 1;
+#ifdef PS2_UI
+    // PS2_UI=0 leaves a UI build without its UI; PS2_UI_SHOW=1 opens the panel at once
+    const char *ui_env = std::getenv("PS2_UI");
+    if (g_gpu_present && !(ui_env && !std::strcmp(ui_env, "0"))) {
+        ps2ui::Options ui_options;
+        ui_options.start_visible = std::getenv("PS2_UI_SHOW") != nullptr;
+        ps2ui::init(g_window, ui_options);
+    }
+#endif
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     if (!threads) {
         ps2::g_options.on_vblank = on_vblank;
-        return emulate();
+        const int result = emulate();
+#ifdef PS2_UI
+        ps2ui::shutdown();
+#endif
+        return result;
     }
     ps2::g_options.on_vblank = [] {
         ps2::post_present();
@@ -465,6 +524,9 @@ int run_window(const std::function<int()> &emulate) {
         if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) ps2::wait_render_work(4);
     }
     emulation.join();
+#ifdef PS2_UI
+    ps2ui::shutdown();
+#endif
     SDL_Quit();
     std::fflush(nullptr);
     std::_Exit(result);

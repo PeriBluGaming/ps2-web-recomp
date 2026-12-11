@@ -175,6 +175,15 @@ if(PS2_GENERATED)
         target_sources(ps2run PRIVATE host/window.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         target_link_libraries(ps2run PRIVATE SDL2::SDL2)
+        # optional native UI over the WebGPU picture (ui/); off by default, web and headless never use it
+        option(PS2_UI "Build the optional native UI layer (Dear ImGui + recomp-ui over WebGPU) into ps2run" OFF)
+        if(PS2_UI AND EXISTS "${PS2_WGPU_LIB}")
+            add_subdirectory(ui)
+            target_link_libraries(ps2run PRIVATE ps2ui)
+            target_compile_definitions(ps2run PRIVATE PS2_UI)
+        elseif(PS2_UI)
+            message(WARNING "PS2_UI needs wgpu-native (${PS2_WGPU_LIB}); building ps2run without the UI")
+        endif()
         if(WIN32)
             add_custom_command(TARGET ps2run POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:ps2run> $<TARGET_FILE_DIR:ps2run>
