@@ -187,7 +187,6 @@ bool ui_pads() { return false; }
 bool g_ui_keys[SDL_NUM_SCANCODES] = {};
 bool g_ui_buttons[2][SDL_CONTROLLER_BUTTON_MAX] = {};
 
-#ifdef PS2_UI
 int pad_port(SDL_JoystickID id) {
     for (int port = 0; port < 2; ++port)
         if (g_pads[port] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[port])) == id) return port;
@@ -203,7 +202,6 @@ void note_ui_owned(const SDL_Event &e, bool taken) {
             g_ui_buttons[port][e.cbutton.button] = e.type == SDL_CONTROLLERBUTTONDOWN && taken;
     }
 }
-#endif
 
 void poll_port(int port) {
     static bool plugged[2] = {};
@@ -254,7 +252,8 @@ void poll_port(int port) {
 #ifdef PS2_UI
     // PS2_UI_TRACE=1: what reaches the emulated pad, to check that UI input stays out of the game
     static const bool trace = std::getenv("PS2_UI_TRACE") != nullptr;
-    if (trace) std::fprintf(stderr, "[window] pad %d buttons %04x\n", port, pressed);
+    static std::uint16_t traced[2] = {};
+    if (trace && pressed != traced[port]) std::fprintf(stderr, "[window] pad %d buttons %04x\n", port, traced[port] = pressed);
 #endif
     ps2::set_pad_pressure(8, l2, port);
     ps2::set_pad_pressure(9, r2, port);
@@ -265,14 +264,20 @@ void poll_port(int port) {
     ps2::set_pad_axis(3, ly, port);
 }
 
+bool running() { return ps2::pause_state() == ps2::PauseState::running; }
+
 void poll() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        // keys and buttons pressed while paused never reach the game, not even after it resumes
+        const bool paused = !running();
 #ifdef PS2_UI
         const bool taken = ps2ui::handle_event(e);
-        note_ui_owned(e, taken);
-        if (taken) continue;
+#else
+        const bool taken = false;
 #endif
+        note_ui_owned(e, taken || paused);
+        if (taken) continue;
         if (e.type == SDL_QUIT) ps2::halt("window closed");
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
             const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
@@ -296,6 +301,7 @@ void poll() {
                     pad = nullptr;
                 }
     }
+    if (!running()) return;
     poll_port(0);
     poll_port(1);
 }
@@ -325,6 +331,69 @@ void present() {
 
 constexpr Uint32 kAudioBytesPerMs = 48 * 4;
 
+// Sound waits here for the audio device. A pause fades it out over a few milliseconds and keeps
+// what is still queued; resuming waits until some sound is queued again and fades it back in, so
+// neither end clicks, nothing is lost and the first frames after a pause do not run dry.
+struct AudioRing {
+    static constexpr std::size_t kFrames = 48000;  // one second of stereo samples
+    static constexpr float kFadeStep = 1.0f / 240.0f;  // 5 ms
+    static constexpr std::size_t kPreroll = 48 * 64, kPrerollLimit = 48 * 150;  // 64 ms, at most 150 ms
+    std::int16_t samples[kFrames * 2] = {};
+    std::size_t read = 0, size = 0;
+    float gain = 1.0f;
+    bool paused = false;
+    bool preroll = false;
+    std::size_t prerolled = 0;
+};
+AudioRing g_ring;
+// PS2_AUDIO_RECORD=<file> keeps what goes to the device, as raw 48 kHz stereo 16-bit (tests)
+std::FILE *g_audio_record = nullptr;
+
+void audio_callback(void *, Uint8 *stream, int len) {
+    std::int16_t *out = reinterpret_cast<std::int16_t *>(stream);
+    const std::size_t frames = static_cast<std::size_t>(len) / 4;
+    AudioRing &r = g_ring;
+    for (std::size_t i = 0; i < frames; ++i) {
+        if (r.preroll && !r.paused) {
+            if (r.size >= AudioRing::kPreroll || r.prerolled >= AudioRing::kPrerollLimit) r.preroll = false;
+            else ++r.prerolled;
+        }
+        if ((r.paused || r.preroll) && r.gain <= 0.0f) {
+            out[i * 2] = out[i * 2 + 1] = 0;
+            continue;
+        }
+        // with less than the fade queued, fade over what there is, so a pause never cuts sound off
+        const float out_step = r.size ? std::max(AudioRing::kFadeStep, r.gain / static_cast<float>(r.size)) : AudioRing::kFadeStep;
+        r.gain = r.paused ? std::max(0.0f, r.gain - out_step) : std::min(1.0f, r.gain + AudioRing::kFadeStep);
+        if (!r.size) {
+            out[i * 2] = out[i * 2 + 1] = 0;
+            continue;
+        }
+        for (int c = 0; c < 2; ++c) out[i * 2 + c] = static_cast<std::int16_t>(static_cast<float>(r.samples[r.read * 2 + c]) * r.gain);
+        r.read = (r.read + 1) % AudioRing::kFrames;
+        --r.size;
+    }
+    if (g_audio_record) std::fwrite(stream, 1, static_cast<std::size_t>(len), g_audio_record);
+}
+
+Uint32 queued_audio_bytes() {
+    SDL_LockAudioDevice(g_audio);
+    const Uint32 bytes = static_cast<Uint32>(g_ring.size * 4);
+    SDL_UnlockAudioDevice(g_audio);
+    return bytes;
+}
+
+void pause_audio(bool paused) {
+    if (!g_audio) return;
+    SDL_LockAudioDevice(g_audio);
+    g_ring.paused = paused;
+    if (!paused) {
+        g_ring.preroll = true;
+        g_ring.prerolled = 0;
+    }
+    SDL_UnlockAudioDevice(g_audio);
+}
+
 std::atomic<double> g_paced_ms{0.0};
 
 struct PaceTimer {
@@ -339,7 +408,7 @@ void pace() {
     const PaceTimer timer;
     if (g_audio) {
         // The audio device clock paces emulation: wait while more than ~80 ms of sound is queued.
-        while (SDL_GetQueuedAudioSize(g_audio) > 80 * kAudioBytesPerMs) SDL_Delay(1);
+        while (queued_audio_bytes() > 80 * kAudioBytesPerMs) SDL_Delay(1);
         return;
     }
     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
@@ -410,7 +479,7 @@ void show_speed() {
     const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms(), emu = emu_idle(), vu = ps2::vu_thread_idle_ms(), gs = ps2::thread_waited_ms(2);
     const std::uint64_t interpreted = ps2::vu1_interpreted_calls();
     char title[256];
-    const double queued = g_audio ? SDL_GetQueuedAudioSize(g_audio) / static_cast<double>(kAudioBytesPerMs) : 0.0;
+    const double queued = g_audio ? queued_audio_bytes() / static_cast<double>(kAudioBytesPerMs) : 0.0;
     std::snprintf(title, sizeof title, "ps2-web-recomp  %.1f fps  CPU %.0f%%  GPU %.0f%%  idle emu %.0f%% vu %.0f%% gs %.0f%%  RAM %.0f MB  audio %.0f ms",
                   static_cast<double>(frames) / seconds, (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0),
                   (emu - emu_start) / (seconds * 10.0), (vu - vu_start) / (seconds * 10.0), (gs - gs_start) / (seconds * 10.0), resident_mb(), queued);
@@ -437,9 +506,70 @@ void on_vblank() {
 }
 
 void queue_audio(const std::int16_t *samples, std::size_t frames) {
-    if (SDL_GetQueuedAudioSize(g_audio) > 500 * kAudioBytesPerMs) return;
-    SDL_QueueAudio(g_audio, samples, static_cast<Uint32>(frames * 4));
+    SDL_LockAudioDevice(g_audio);
+    AudioRing &r = g_ring;
+    if (r.size * 4 <= 500 * kAudioBytesPerMs && r.size + frames <= AudioRing::kFrames) {
+        std::size_t at = (r.read + r.size) % AudioRing::kFrames;
+        for (std::size_t i = 0; i < frames; ++i, at = (at + 1) % AudioRing::kFrames) {
+            r.samples[at * 2] = samples[i * 2];
+            r.samples[at * 2 + 1] = samples[i * 2 + 1];
+        }
+        r.size += frames;
+    }
+    SDL_UnlockAudioDevice(g_audio);
 }
+
+// Runs on the emulation thread as it stops and before it goes on again.
+void on_pause(bool paused) {
+    pause_audio(paused);
+    if (!paused) g_last = 0;  // the frame timer starts afresh instead of catching up the pause
+}
+
+// While paused the last frame goes on the window again at about 60 Hz, so the UI stays alive.
+// Returns 0 once shown, or how many milliseconds are left until it is time.
+std::uint64_t g_shown_again = 0;
+int show_again() {
+    const std::uint64_t frequency = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
+    const std::uint64_t period = frequency / 60;
+    if (g_shown_again && now - g_shown_again < period) return static_cast<int>((period - (now - g_shown_again)) * 1000 / frequency) + 1;
+    // keep a steady beat unless a whole period was missed
+    g_shown_again = g_shown_again && now - g_shown_again < 2 * period ? g_shown_again + period : now;
+    if (g_gpu_present) {
+        ps2::present_paused_frame();
+    } else if (g_texture) {
+        SDL_RenderClear(g_renderer);
+        SDL_RenderCopy(g_renderer, g_texture, nullptr, nullptr);
+        SDL_RenderPresent(g_renderer);
+    }
+    return 0;
+}
+
+// PS2_PAUSE_TEST=<run ms>,<pause ms>,<cycles>[,<first after ms>] pauses and resumes the emulation by
+// itself, for tests.
+struct PauseTest {
+    int run_ms = 0, pause_ms = 0, cycles = 0, done = 0, first_ms = -1;
+    std::uint64_t next = 0;
+    bool paused = false;
+    void parse(const char *spec) {
+        if (!spec || std::sscanf(spec, "%d,%d,%d,%d", &run_ms, &pause_ms, &cycles, &first_ms) < 3) cycles = 0;
+        if (first_ms < 0) first_ms = run_ms;
+    }
+    void step() {
+        if (done >= cycles) return;
+        const std::uint64_t now = SDL_GetTicks64();
+        if (!next) next = now + static_cast<std::uint64_t>(first_ms);
+        if (now < next) return;
+        paused = !paused;
+        if (paused) {
+            ps2::request_pause(ps2::pause_test);
+        } else {
+            ps2::resume(ps2::pause_test);
+            if (++done == cycles) std::fprintf(stderr, "[window] pause test finished %d cycles\n", done);
+        }
+        next = now + static_cast<std::uint64_t>(paused ? pause_ms : run_ms);
+    }
+};
+PauseTest g_pause_test;
 
 }
 
@@ -468,6 +598,8 @@ bool open_window(bool fullscreen) {
     want.format = AUDIO_S16SYS;
     want.channels = 2;
     want.samples = 1024;
+    want.callback = audio_callback;
+    if (const char *path = std::getenv("PS2_AUDIO_RECORD")) g_audio_record = std::fopen(path, "wb");
     g_audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (g_audio) {
         SDL_PauseAudioDevice(g_audio, 0);
@@ -494,8 +626,18 @@ int run_window(const std::function<int()> &emulate) {
     }
 #endif
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
+    ps2::g_options.on_pause = on_pause;
+    g_pause_test.parse(std::getenv("PS2_PAUSE_TEST"));
     if (!threads) {
-        ps2::g_options.on_vblank = on_vblank;
+        ps2::g_options.on_vblank = [] {
+            on_vblank();
+            g_pause_test.step();
+        };
+        ps2::g_options.while_paused = [] {
+            poll();
+            g_pause_test.step();
+            if (const int wait = show_again()) SDL_Delay(static_cast<Uint32>(wait));
+        };
         const int result = emulate();
 #ifdef PS2_UI
         ps2ui::shutdown();
@@ -521,7 +663,15 @@ int run_window(const std::function<int()> &emulate) {
     const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> copy = show_pixels, none;
     while (!done.load()) {
         poll();
-        if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) ps2::wait_render_work(4);
+        g_pause_test.step();
+        if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) != ps2::Rendered::idle) continue;
+        // pending GPU work is drained first; only then is the last whole frame shown again
+        if (ps2::pause_state() == ps2::PauseState::paused) {
+            if (const int wait = show_again()) ps2::wait_render_work(std::min(wait, 4));
+        } else {
+            g_shown_again = 0;
+            ps2::wait_render_work(4);
+        }
     }
     emulation.join();
 #ifdef PS2_UI
