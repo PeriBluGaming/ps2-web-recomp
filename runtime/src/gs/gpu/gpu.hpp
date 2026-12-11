@@ -15,7 +15,8 @@ struct DisplaySource {
 };
 
 struct SurfaceTarget {
-    enum Kind { X11, Wayland, Canvas, Metal } kind;
+    // Windows: display is the HINSTANCE, surface the HWND
+    enum Kind { X11, Wayland, Canvas, Metal, Windows } kind;
     void *display;
     std::uint64_t window;
     void *surface;

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -786,6 +787,45 @@ void on_error(WGPUDevice const *, WGPUErrorType type, WGPUStringView message, vo
     std::fprintf(stderr, "[gpu] error %d: %.*s\n", static_cast<int>(type), static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
 }
 
+#ifndef __EMSCRIPTEN__
+// PS2_GPU_BACKEND=vulkan, dx12, metal or gl asks for that backend alone; without
+// it wgpu chooses among its primary ones (Vulkan, Metal, DX12).
+WGPUInstanceBackend requested_backends() {
+    const char *env = std::getenv("PS2_GPU_BACKEND");
+    if (!env || !*env) return WGPUInstanceBackend_Primary;
+    std::string name(env);
+    for (char &ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (name == "vulkan") return WGPUInstanceBackend_Vulkan;
+    if (name == "dx12" || name == "d3d12") return WGPUInstanceBackend_DX12;
+    if (name == "metal") return WGPUInstanceBackend_Metal;
+    if (name == "gl" || name == "opengl") return WGPUInstanceBackend_GL;
+    std::fprintf(stderr, "[gpu] unknown PS2_GPU_BACKEND %s, letting wgpu choose\n", env);
+    return WGPUInstanceBackend_Primary;
+}
+#endif
+
+const char *backend_name(WGPUBackendType type) {
+    switch (type) {
+    case WGPUBackendType_Vulkan: return "Vulkan";
+    case WGPUBackendType_D3D12: return "D3D12";
+    case WGPUBackendType_D3D11: return "D3D11";
+    case WGPUBackendType_Metal: return "Metal";
+    case WGPUBackendType_OpenGL: return "OpenGL";
+    case WGPUBackendType_OpenGLES: return "OpenGL ES";
+    case WGPUBackendType_WebGPU: return "WebGPU";
+    default: return "unknown";
+    }
+}
+
+const char *adapter_type_name(WGPUAdapterType type) {
+    switch (type) {
+    case WGPUAdapterType_DiscreteGPU: return "discrete GPU";
+    case WGPUAdapterType_IntegratedGPU: return "integrated GPU";
+    case WGPUAdapterType_CPU: return "CPU (software)";
+    default: return "unknown adapter type";
+    }
+}
+
 void pump() {
 #ifdef __EMSCRIPTEN__
     browser_yield();
@@ -1171,7 +1211,7 @@ bool init(Mode m) {
 #else
     WGPUInstanceExtras extras = {};
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
-    extras.backends = WGPUInstanceBackend_Primary;
+    extras.backends = requested_backends();
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &extras.chain;
     g_instance = wgpuCreateInstance(&id);
@@ -1199,6 +1239,7 @@ bool init(Mode m) {
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
         std::fprintf(stderr, "[gpu] %.*s (%.*s)\n", static_cast<int>(info.device.length), info.device.data, static_cast<int>(info.description.length), info.description.data);
+        std::fprintf(stderr, "[gpu] backend %s, %s\n", backend_name(info.backendType), adapter_type_name(info.adapterType));
         wgpuAdapterInfoFreeMembers(info);
     }
     WGPULimits supported = WGPU_LIMITS_INIT;
@@ -1709,7 +1750,12 @@ bool attach_surface(const SurfaceTarget &target) {
     WGPUSurfaceSourceXlibWindow xlib = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;
     WGPUSurfaceSourceWaylandSurface wayland = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
     WGPUSurfaceSourceMetalLayer metal = WGPU_SURFACE_SOURCE_METAL_LAYER_INIT;
-    if (target.kind == SurfaceTarget::Metal) {
+    WGPUSurfaceSourceWindowsHWND hwnd = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
+    if (target.kind == SurfaceTarget::Windows) {
+        hwnd.hinstance = target.display;
+        hwnd.hwnd = target.surface;
+        sd.nextInChain = &hwnd.chain;
+    } else if (target.kind == SurfaceTarget::Metal) {
         metal.layer = target.surface;
         sd.nextInChain = &metal.chain;
     } else if (target.kind == SurfaceTarget::X11) {
