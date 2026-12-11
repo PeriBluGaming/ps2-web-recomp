@@ -44,6 +44,8 @@ bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, s
 bool attach_surface(const SurfaceTarget &target);
 void resize_surface(std::uint32_t width, std::uint32_t height);
 bool has_surface();
+bool handles(void *&instance, void *&adapter, void *&device, void *&queue, std::uint32_t &surface_format, std::uint32_t &backend);
+void set_overlay(void (*overlay)(void *pass, std::uint32_t width, std::uint32_t height, void *user), void *user);
 bool present(const DisplaySource &src);
 double busy_ms();
 void stats();

@@ -46,6 +46,10 @@ std::uint64_t g_dispatches[kPipelines] = {}, g_submits = 0;
 
 WGPUInstance g_instance = nullptr;
 WGPUAdapter g_adapter = nullptr;
+WGPUBackendType g_backend = WGPUBackendType_Undefined;
+// drawn over the picture inside the present pass (a host UI), on the thread that presents
+void (*g_overlay)(void *pass, std::uint32_t width, std::uint32_t height, void *user) = nullptr;
+void *g_overlay_user = nullptr;
 WGPUSurface g_surface = nullptr;
 WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
 WGPUPresentMode g_present_mode = WGPUPresentMode_Fifo;
@@ -1019,6 +1023,10 @@ void submit(WGPUTextureView present_view = nullptr) {
         wgpuRenderPassEncoderSetPipeline(rp, g_blit);
         wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
         wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+        if (g_overlay) {
+            wgpuRenderPassEncoderSetViewport(rp, 0.0f, 0.0f, w, h, 0.0f, 1.0f);
+            g_overlay(rp, g_surface_width, g_surface_height, g_overlay_user);
+        }
         wgpuRenderPassEncoderEnd(rp);
         wgpuRenderPassEncoderRelease(rp);
     }
@@ -1212,6 +1220,16 @@ bool init(Mode m) {
     WGPUInstanceExtras extras = {};
     extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
     extras.backends = requested_backends();
+    // PS2_GPU_VALIDATION=1 turns on the backend's own validation (D3D12 debug layer, Vulkan
+    // validation layers where installed) and prints what wgpu reports
+    if (const char *v = std::getenv("PS2_GPU_VALIDATION"); v && *v && *v != '0') {
+        extras.flags = WGPUInstanceFlag_Validation | WGPUInstanceFlag_Debug;
+        wgpuSetLogCallback([](WGPULogLevel level, WGPUStringView message, void *) {
+            std::fprintf(stderr, "[wgpu] %s %.*s\n", level == WGPULogLevel_Error ? "error" : level == WGPULogLevel_Warn ? "warn" : "info",
+                         static_cast<int>(message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length), message.data);
+        }, nullptr);
+        wgpuSetLogLevel(WGPULogLevel_Warn);
+    }
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &extras.chain;
     g_instance = wgpuCreateInstance(&id);
@@ -1240,6 +1258,7 @@ bool init(Mode m) {
     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
         std::fprintf(stderr, "[gpu] %.*s (%.*s)\n", static_cast<int>(info.device.length), info.device.data, static_cast<int>(info.description.length), info.description.data);
         std::fprintf(stderr, "[gpu] backend %s, %s\n", backend_name(info.backendType), adapter_type_name(info.adapterType));
+        g_backend = info.backendType;
         wgpuAdapterInfoFreeMembers(info);
     }
     WGPULimits supported = WGPU_LIMITS_INIT;
@@ -1853,6 +1872,22 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
 }
 
 bool has_surface() { return g_surface != nullptr; }
+
+bool handles(void *&instance, void *&adapter, void *&device, void *&queue, std::uint32_t &surface_format, std::uint32_t &backend) {
+    if (!g_surface || !g_device) return false;
+    instance = g_instance;
+    adapter = g_adapter;
+    device = g_device;
+    queue = g_queue;
+    surface_format = static_cast<std::uint32_t>(g_surface_format);
+    backend = static_cast<std::uint32_t>(g_backend);
+    return true;
+}
+
+void set_overlay(void (*overlay)(void *pass, std::uint32_t width, std::uint32_t height, void *user), void *user) {
+    g_overlay = overlay;
+    g_overlay_user = user;
+}
 
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;

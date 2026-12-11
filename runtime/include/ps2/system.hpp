@@ -116,6 +116,22 @@ struct WindowTarget {
 // Lets the WebGPU renderer present straight to a window or canvas instead of handing frames back.
 bool attach_window(const WindowTarget &target);
 void resize_window(std::uint32_t width, std::uint32_t height);
+
+// The renderer's own WebGPU objects, for a host that draws over the picture with the same
+// device (an overlay UI). The pointers are the WGPUInstance, WGPUAdapter, WGPUDevice and WGPUQueue
+// handles, surface_format a WGPUTextureFormat. False until attach_window has succeeded.
+struct GpuHandles {
+    void *instance = nullptr, *adapter = nullptr, *device = nullptr, *queue = nullptr;
+    std::uint32_t surface_format = 0;
+    std::uint32_t backend = 0;  // WGPUBackendType
+};
+bool gpu_handles(GpuHandles &out);
+
+// Called inside the render pass that puts a frame on the window, after the game's picture, on the
+// thread that presents. pass is the WGPURenderPassEncoder; width and height are the surface size.
+// Set it before the emulation starts and clear it (nullptr) before the device goes away.
+using PresentOverlay = void (*)(void *pass, std::uint32_t width, std::uint32_t height, void *user);
+void set_present_overlay(PresentOverlay overlay, void *user);
 bool present_frame();
 void init_graphics();
 void start_render_thread();

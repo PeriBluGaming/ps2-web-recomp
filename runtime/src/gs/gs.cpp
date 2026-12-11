@@ -1081,6 +1081,23 @@ void resize_window(std::uint32_t width, std::uint32_t height) {
 #endif
 }
 
+bool gpu_handles(void *&instance, void *&adapter, void *&device, void *&queue, std::uint32_t &surface_format, std::uint32_t &backend) {
+#ifdef PS2_GPU
+    return gpu::handles(instance, adapter, device, queue, surface_format, backend);
+#else
+    (void)instance, (void)adapter, (void)device, (void)queue, (void)surface_format, (void)backend;
+    return false;
+#endif
+}
+
+void set_present_overlay(void (*overlay)(void *pass, std::uint32_t width, std::uint32_t height, void *user), void *user) {
+#ifdef PS2_GPU
+    gpu::set_overlay(overlay, user);
+#else
+    (void)overlay, (void)user;
+#endif
+}
+
 double gpu_busy_ms() {
 #ifdef PS2_GPU
     return gpu::busy_ms();
