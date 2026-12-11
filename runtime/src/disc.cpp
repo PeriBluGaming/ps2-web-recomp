@@ -1,5 +1,7 @@
 #include "ps2/disc.hpp"
 
+#include "ps2/files.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -29,7 +31,8 @@ std::string upper(std::string s) {
 }
 
 void walk(std::uint32_t base, std::uint32_t lba, std::uint32_t size, const std::string &prefix, int depth) {
-    if (depth > 16) return;
+    // a damaged image must not send the walk outside the image or into a huge allocation
+    if (depth > 16 || size > (8u << 20) || (static_cast<std::uint64_t>(base) + lba) * kSector + size > g_size) return;
     std::vector<std::uint8_t> data((size + kSector - 1) / kSector * kSector);
     if (!read(base + lba, static_cast<std::uint32_t>(data.size() / kSector), data.data())) return;
     std::size_t off = 0;
@@ -39,9 +42,11 @@ void walk(std::uint32_t base, std::uint32_t lba, std::uint32_t size, const std::
             off = (off / kSector + 1) * kSector;
             continue;
         }
+        if (length < 34 || off + length > data.size()) return;
         const std::uint8_t *rec = &data[off];
         off += length;
         const std::uint8_t name_len = rec[32];
+        if (33u + name_len > length) return;
         std::string name(reinterpret_cast<const char *>(rec + 33), name_len);
         if (name_len == 1 && (name[0] == 0 || name[0] == 1)) continue;
         const auto semi = name.find(';');
@@ -63,7 +68,11 @@ void index_layer(std::uint32_t pvd_sector, std::uint32_t base) {
 }
 
 bool open(const std::string &path) {
-    g_file = std::fopen(path.c_str(), "rb");
+    // opening another image (or the same one again) lets go of the previous file
+    g_reader = nullptr;
+    g_probe = nullptr;
+    if (g_file) std::fclose(g_file);
+    g_file = files::open(path, "rb");
     if (!g_file) return false;
 #if defined(_WIN32)
     _fseeki64(g_file, 0, SEEK_END);

@@ -97,6 +97,8 @@ void request_iop_sync();
 void sync_iop();
 
 bool load_elf(const std::string &path, std::uint32_t &entry);
+// The same for an executable already in memory, e.g. read from a disc image.
+bool load_elf_data(const std::vector<std::uint8_t> &data, std::uint32_t &entry);
 void boot(std::uint32_t entry, const std::vector<std::string> &args);
 int run();
 void halt(const std::string &reason);
@@ -159,12 +161,17 @@ bool present_frame();
 // Puts the last frame the game presented on the window again, overlay included, without running
 // the emulation. For the presenting thread while paused; false when there is no window.
 bool present_paused_frame();
+// Writes a changed memory card at once, through a temporary file. Call it only while the emulation
+// is paused or has stopped. False, with the reason, when it cannot be written.
+bool save_memory_cards(std::string &error);
 void init_graphics();
 void start_render_thread();
 void start_vu_thread();
 void run_vu_thread();
 void flush_vu_thread();
 bool select_program(const std::string &name);
+// The executables this build translated by name (as register_program named them).
+std::vector<std::string> translated_programs();
 bool load_exec(Cpu &c, const std::string &path, const std::vector<std::string> &args);
 const std::string &active_program();
 double vu_thread_idle_ms();

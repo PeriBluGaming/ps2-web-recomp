@@ -401,6 +401,13 @@ bool select_program(const std::string &name) {
 
 const std::string &active_program() { return g_program; }
 
+std::vector<std::string> translated_programs() {
+    std::vector<std::string> names;
+    for (const ExecutableUnits &e : g_executables)
+        if (!e.name.empty()) names.push_back(e.name);
+    return names;
+}
+
 void register_modules(const ModuleInfo *modules, std::uint32_t count) {
     g_modules = modules;
     g_module_count = count;

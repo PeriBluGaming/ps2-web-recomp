@@ -55,6 +55,9 @@ add_library(ps2runtime STATIC
     runtime/src/hw.cpp
     runtime/src/cop.cpp
     runtime/src/disc.cpp
+    runtime/src/disc_check.cpp
+    runtime/src/files.cpp
+    runtime/src/sha256.cpp
     runtime/src/dmac.cpp
     runtime/src/vif.cpp
     runtime/src/vu_micro.cpp
@@ -122,7 +125,7 @@ endif()
 option(PS2_BUILD_TESTS "Build native synthetic runtime tests (no game data required)" OFF)
 if(PS2_BUILD_TESTS AND NOT EMSCRIPTEN)
     enable_testing()
-    foreach(name IN ITEMS sif_scratchpad kernel_exit_delete_thread gt3_initialization gt3_state vu_clip_flag)
+    foreach(name IN ITEMS sif_scratchpad kernel_exit_delete_thread gt3_initialization gt3_state vu_clip_flag disc_check files memcard)
         add_executable(${name}_test tests/${name}_test.cpp)
         target_include_directories(${name}_test PRIVATE runtime/src)
         target_link_libraries(${name}_test PRIVATE ps2runtime)

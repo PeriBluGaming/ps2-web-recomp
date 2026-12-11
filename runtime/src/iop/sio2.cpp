@@ -4,6 +4,7 @@
 #include "iop.hpp"
 #include "ps2/system.hpp"
 
+#include "ps2/files.hpp"
 #include "ps2/state.hpp"
 
 #include <algorithm>
@@ -175,9 +176,13 @@ std::uint8_t xor_of(const std::uint8_t *p, std::size_t n) {
 void load_card() {
     if (g_card.present || g_options.memcard_path.empty()) return;
     g_card.data.assign(kCardBytes, 0xFF);
-    std::ifstream in(g_options.memcard_path, std::ios::binary);
-    if (in) in.read(reinterpret_cast<char *>(g_card.data.data()), static_cast<std::streamsize>(kCardBytes));
+    std::FILE *in = files::open(g_options.memcard_path, "rb");
+    if (in) {
+        if (std::fread(g_card.data.data(), 1, kCardBytes, in) != kCardBytes) std::fprintf(stderr, "[mc] %s is shorter than a card\n", g_options.memcard_path.c_str());
+        std::fclose(in);
+    }
     g_card.present = true;
+    g_card.dirty = false;
     std::fprintf(stderr, "[mc] card in slot 1: %s%s\n", g_options.memcard_path.c_str(), in ? "" : " (new, unformatted)");
 }
 
@@ -330,19 +335,55 @@ void reset() {
     load_card();
 }
 
-void flush_cards() {
+namespace {
+
+// Writes the card file. Natively it goes through a temporary file that then replaces the card, so a
+// crash or a full disk never leaves half a card behind; a card that could not be written stays
+// dirty and is tried again.
+bool write_card(std::string *error) {
     Card &c = g_card;
-    if (!c.dirty || ++c.quiet < 50) return;
-    c.dirty = false;
+#ifdef __EMSCRIPTEN__
     std::ofstream out(g_options.memcard_path, std::ios::binary | std::ios::trunc);
     if (out) out.write(reinterpret_cast<const char *>(c.data.data()), static_cast<std::streamsize>(c.data.size()));
     if (!out) {
-        std::fprintf(stderr, "[mc] cannot write %s\n", g_options.memcard_path.c_str());
-        return;
+        if (error) *error = "cannot write " + g_options.memcard_path;
+        return false;
     }
     out.close();
+#else
+    if (!files::write_atomic(g_options.memcard_path, c.data.data(), c.data.size(), error)) return false;
+#endif
+    c.dirty = false;
+    c.quiet = 0;
     if (g_options.on_memcard_saved) g_options.on_memcard_saved();
+    return true;
 }
+
+}
+
+void flush_cards() {
+    Card &c = g_card;
+    if (!c.dirty || ++c.quiet < 50) return;
+    std::string error;
+    if (!write_card(&error)) {
+        // try again after another quiet spell instead of every frame
+        c.quiet = 0;
+        std::fprintf(stderr, "[mc] %s\n", error.c_str());
+    }
+}
+
+bool save_cards(std::string &error) {
+    Card &c = g_card;
+    if (!c.present || !c.dirty || g_options.memcard_path.empty()) return true;
+    if (!write_card(&error)) {
+        std::fprintf(stderr, "[mc] %s\n", error.c_str());
+        return false;
+    }
+    std::fprintf(stderr, "[mc] card saved: %s\n", g_options.memcard_path.c_str());
+    return true;
+}
+
+bool cards_unsaved() { return g_card.present && g_card.dirty; }
 
 std::uint32_t read(std::uint32_t a) {
     if (a >= 0x1F808200u && a < 0x1F808240u) return g_send3[(a - 0x1F808200u) / 4];

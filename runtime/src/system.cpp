@@ -11,6 +11,7 @@
 #include "iop/spu2.hpp"
 #include "ipu/ipu.hpp"
 #include "ps2/disc.hpp"
+#include "ps2/files.hpp"
 #include "kernel.hpp"
 #include "ps2/generated.hpp"
 #include "ps2/memory.hpp"
@@ -439,9 +440,9 @@ bool load_elf_data(const std::vector<std::uint8_t> &data, std::uint32_t &entry) 
 }
 
 bool load_elf(const std::string &path, std::uint32_t &entry) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return false;
-    return load_elf_data(std::vector<std::uint8_t>{std::istreambuf_iterator<char>(file), {}}, entry);
+    std::vector<std::uint8_t> data;
+    if (!files::read_all(path, data, std::size_t{1} << 30)) return false;
+    return load_elf_data(data, entry);
 }
 
 std::uint32_t write_args(const std::vector<std::string> &args) {
@@ -626,6 +627,7 @@ bool gpu_handles(GpuHandles &out) { return gs::gpu_handles(out.instance, out.ada
 void set_present_overlay(PresentOverlay overlay, void *user) { gs::set_present_overlay(overlay, user); }
 bool present_frame() { return gs::present(); }
 bool present_paused_frame() { return gs::present_again(); }
+bool save_memory_cards(std::string &error) { return iop::sio2::save_cards(error); }
 void init_graphics() { gs::init(); }
 void start_render_thread() { gs::start_thread(); }
 void start_vu_thread() { gs::queue::vu().start(32u << 20); }

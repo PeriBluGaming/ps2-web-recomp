@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace ps2::state {
 class Stream;
@@ -20,5 +21,9 @@ void set_pressure(int pad, int button, std::uint8_t value);
 void set_connected(int pad, bool connected);
 std::uint16_t rumble(int pad);
 void flush_cards();
+// Writes a changed card now (not only after the usual quiet spell). Only while the emulation is
+// stopped or parked. False, with the reason, when the file cannot be written; the card stays dirty.
+bool save_cards(std::string &error);
+bool cards_unsaved();
 
 }
