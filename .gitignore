@@ -16,3 +16,42 @@ __pycache__/
 
 /third_party/wgpu-native/
 /logs/
+
+# Nothing from a game disc and nothing a run of a game produces belongs in git
+*.bin
+*.cue
+*.img
+*.mdf
+*.mds
+*.nrg
+*.ecm
+*.zso
+*.elf
+*.irx
+*.pss
+*.ps2
+*.mcd
+*.state
+*.state.gz
+*.dump
+*.png
+*.bmp
+*.tga
+S??S_???.??
+/out/
+/dist/
+
+# compiler and linker output outside build/
+*.exe
+*.dll
+*.lib
+*.pdb
+*.obj
+*.ilk
+*.log
+
+# local editor, assistant and secret files
+/.vscode/
+/.claude/
+.env
+*.local.json
