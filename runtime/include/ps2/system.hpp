@@ -62,6 +62,12 @@ struct Options {
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
+    // Called on the emulation thread when it stops for a pause (true) and before it goes on (false);
+    // a halt during the pause ends it without the second call.
+    std::function<void(bool paused)> on_pause;
+    // For hosts without a separate presenting thread: called over and over on the emulation thread
+    // while it is paused, in place of sleeping, so the host can keep its window and UI alive.
+    std::function<void()> while_paused;
 };
 
 extern Options g_options;
@@ -99,6 +105,23 @@ bool load_state(const std::string &path);
 bool load_state(const std::uint8_t *data, std::size_t size);
 bool halted();
 const std::string &halt_reason();
+
+// Pausing the emulated machine. request_pause() asks the emulation thread to stop at its next safe
+// point, the one savestates use: EE and IOP stand still, the VU thread has drained, emulated time
+// (cycles, timers, DMA, interrupts) does not advance. Each caller holds the pause with its own bit
+// and resume() lets go of that bit only: the machine goes on once nobody holds it any more, so an
+// open menu stays paused when something else resumes. Both return at once, may be called from any
+// thread and may be repeated; halt() also ends a pause, so a paused program can quit.
+// pause_state() is paused once the emulation thread has really stopped.
+enum PauseHolder : std::uint32_t {
+    pause_menu = 1u << 0,  // the in-game menu
+    pause_host = 1u << 1,  // free for the host program itself (not used yet)
+    pause_test = 1u << 2,  // automatic tests
+};
+enum class PauseState { running, pausing, paused };
+void request_pause(std::uint32_t holder);
+void resume(std::uint32_t holder);
+PauseState pause_state();
 std::uint64_t frame_count();
 
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
@@ -133,6 +156,9 @@ bool gpu_handles(GpuHandles &out);
 using PresentOverlay = void (*)(void *pass, std::uint32_t width, std::uint32_t height, void *user);
 void set_present_overlay(PresentOverlay overlay, void *user);
 bool present_frame();
+// Puts the last frame the game presented on the window again, overlay included, without running
+// the emulation. For the presenting thread while paused; false when there is no window.
+bool present_paused_frame();
 void init_graphics();
 void start_render_thread();
 void start_vu_thread();

@@ -1118,6 +1118,14 @@ DisplayRegs display_regs() { return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0],
 
 bool present() { return present(display_regs()); }
 
+bool present_again() {
+#ifdef PS2_GPU
+    return gpu::has_surface() && gpu::present_again();
+#else
+    return false;
+#endif
+}
+
 bool present(const DisplayRegs &r) {
 #ifdef PS2_GPU
     if (!gpu::has_surface()) return false;

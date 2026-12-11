@@ -84,6 +84,7 @@ bool gpu_handles(void *&instance, void *&adapter, void *&device, void *&queue, s
 void set_present_overlay(void (*overlay)(void *pass, std::uint32_t width, std::uint32_t height, void *user), void *user);
 bool present();
 bool present(const DisplayRegs &regs);
+bool present_again();
 void start_thread();
 void flush_and_wait();
 void post_present();

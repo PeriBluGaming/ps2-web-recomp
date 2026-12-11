@@ -32,6 +32,7 @@
 #include <fstream>
 #include <cstdlib>
 #include <iterator>
+#include <condition_variable>
 #include <mutex>
 #include <stdexcept>
 
@@ -53,7 +54,8 @@ struct Event {
 std::uint64_t g_base = 0;
 std::int64_t g_given = 0;
 std::vector<Event> g_events;
-bool g_halted = false;
+// Set from the window thread too when the window closes.
+std::atomic<bool> g_halted{false};
 std::string g_halt_reason;
 std::uint64_t g_frames = 0;
 std::uint64_t g_iop_synced = 0;
@@ -65,6 +67,16 @@ std::string g_state_path;
 void (*g_state_complete)(bool, bool) = nullptr;
 
 std::atomic<std::uint32_t> g_video_options{0};
+
+std::atomic<std::uint32_t> g_pause_holders{0};
+std::atomic<int> g_pause_state{0};
+std::mutex g_pause_mutex;
+std::condition_variable g_pause_wake;
+
+void wake_paused() {
+    { const std::lock_guard<std::mutex> lock(g_pause_mutex); }
+    g_pause_wake.notify_all();
+}
 
 std::uint64_t next_event_time() {
     std::uint64_t t = UINT64_MAX;
@@ -241,13 +253,14 @@ std::uint64_t scheduled_at(int event) {
 bool preempt(Cpu &c) {
     run_due_events();
     refill(c);
-    return g_halted || g_state_request || g_state_operation.load(std::memory_order_relaxed) || kernel::must_unwind();
+    return g_halted || g_state_request || g_state_operation.load(std::memory_order_relaxed) || g_pause_holders.load(std::memory_order_relaxed) || kernel::must_unwind();
 }
 
 void halt(const std::string &reason) {
     if (!g_halted) std::fprintf(stderr, "[ee] halted: %s\n", reason.c_str());
-    g_halted = true;
     g_halt_reason = reason;
+    g_halted = true;
+    wake_paused();
 }
 
 bool halted() { return g_halted; }
@@ -260,6 +273,28 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
     g_state_complete = complete;
     g_state_operation.store(loading ? 2 : 1, std::memory_order_release);
     return true;
+}
+
+void request_pause(std::uint32_t holder) {
+    if (!holder || g_pause_holders.fetch_or(holder)) return;
+    int expected = 0;
+    g_pause_state.compare_exchange_strong(expected, 1);
+}
+
+void resume(std::uint32_t holder) {
+    if (!(g_pause_holders.fetch_and(~holder) & ~holder)) {
+        int expected = 1;
+        g_pause_state.compare_exchange_strong(expected, 0);
+    }
+    wake_paused();
+}
+
+PauseState pause_state() {
+    switch (g_pause_state.load()) {
+    case 2: return PauseState::paused;
+    case 1: return PauseState::pausing;
+    default: return g_pause_holders.load() ? PauseState::pausing : PauseState::running;
+    }
 }
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
@@ -460,6 +495,31 @@ bool load_exec(Cpu &c, const std::string &path, const std::vector<std::string> &
     return true;
 }
 
+// The emulation thread waits here between two blocks, where a savestate would be taken: nothing
+// of the machine is half done, and the VU thread is drained so its work reaches the renderer.
+static void park() {
+    // EE and IOP (and so the sound) have stopped here; tell the host before waiting for the VU thread
+    if (g_options.on_pause) g_options.on_pause(true);
+    sync_vu_thread();
+    g_pause_state.store(2);
+    std::fprintf(stderr, "[ee] paused at frame %llu, cycle %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(now()));
+    std::unique_lock<std::mutex> lock(g_pause_mutex);
+    while (g_pause_holders.load() && !g_halted) {
+        if (g_options.while_paused) {
+            lock.unlock();
+            g_options.while_paused();
+            lock.lock();
+        } else {
+            g_pause_wake.wait_for(lock, std::chrono::milliseconds(100));
+        }
+    }
+    lock.unlock();
+    // a halt ends the pause without going on: the host keeps its sound faded out
+    if (g_options.on_pause && !g_halted) g_options.on_pause(false);
+    g_pause_state.store(0);
+    if (!g_halted) std::fprintf(stderr, "[ee] resumed at frame %llu, cycle %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(now()));
+}
+
 void sync_iop() {
     const std::uint64_t t = now();
     if (t > g_iop_synced) {
@@ -512,6 +572,10 @@ int run() {
             g_state_request = false;
             save_state(g_options.save_state_path);
         }
+        if (g_pause_holders.load(std::memory_order_acquire)) {
+            park();
+            if (g_halted) break;
+        }
         c.pc &= ~kUnwind;
         run_due_events();
         kernel::service(c);
@@ -561,6 +625,7 @@ void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_windo
 bool gpu_handles(GpuHandles &out) { return gs::gpu_handles(out.instance, out.adapter, out.device, out.queue, out.surface_format, out.backend); }
 void set_present_overlay(PresentOverlay overlay, void *user) { gs::set_present_overlay(overlay, user); }
 bool present_frame() { return gs::present(); }
+bool present_paused_frame() { return gs::present_again(); }
 void init_graphics() { gs::init(); }
 void start_render_thread() { gs::start_thread(); }
 void start_vu_thread() { gs::queue::vu().start(32u << 20); }

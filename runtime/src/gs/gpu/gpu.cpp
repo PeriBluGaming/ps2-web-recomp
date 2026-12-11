@@ -58,6 +58,7 @@ WGPURenderPipeline g_blit = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
 WGPUBuffer g_blit_params = nullptr;
 std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
+std::uint32_t g_last_blit[8] = {};
 bool g_have_previous = false;
 std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
 
@@ -712,7 +713,7 @@ void queue_pre(const PreOp &op) {
     g_pre.push_back(op);
 }
 
-void submit(WGPUTextureView present_view);
+void submit(WGPUTextureView present_view = nullptr, bool blit = true);
 
 std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits) {
     Image &im = g_image;
@@ -956,7 +957,7 @@ void profile_submit() {
 }
 
 // Browsers copy writes above about 1 MiB through a slower path, so large uploads go in pieces.
-void submit(WGPUTextureView present_view = nullptr) {
+void submit(WGPUTextureView present_view, bool blit) {
     if (g_commands.empty() && !present_view) return;
     if (g_profile_out && !present_view && g_timestamps && frame_count() >= g_profile_from && frame_count() < g_profile_to) {
         profile_submit();
@@ -1019,10 +1020,12 @@ void submit(WGPUTextureView present_view = nullptr) {
         const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
         const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
         const float vw = std::min(w, h * aspect), vh = vw / aspect;
-        wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
-        wgpuRenderPassEncoderSetPipeline(rp, g_blit);
-        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
-        wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+        if (blit) {
+            wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
+            wgpuRenderPassEncoderSetPipeline(rp, g_blit);
+            wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
+            wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+        }
         if (g_overlay) {
             wgpuRenderPassEncoderSetViewport(rp, 0.0f, 0.0f, w, h, 0.0f, 1.0f);
             g_overlay(rp, g_surface_width, g_surface_height, g_overlay_user);
@@ -1902,6 +1905,7 @@ bool present(const DisplaySource &src) {
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
     const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
+    std::memcpy(g_last_blit, blit, sizeof blit);
     ++g_field;
     g_have_previous = true;
     g_last_width = src.width;
@@ -1916,6 +1920,37 @@ bool present(const DisplaySource &src) {
     }
     WGPUTextureView target = wgpuTextureCreateView(st.texture, nullptr);
     submit(target);
+#ifndef __EMSCRIPTEN__
+    wgpuSurfacePresent(g_surface);
+#endif
+    wgpuTextureViewRelease(target);
+    wgpuTextureRelease(st.texture);
+    return true;
+}
+
+// Blits the fields the last present() decoded once more, at the current surface size; nothing is
+// decoded and the field counter stays, so the next present() goes on as if this never happened.
+// Before the first frame the window is only cleared, so an overlay still shows.
+bool present_again() {
+    if (!g_surface) return false;
+    if (g_have_previous) {
+        const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
+        const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
+        const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
+        g_last_blit[5] = static_cast<std::uint32_t>(vw);
+        g_last_blit[6] = static_cast<std::uint32_t>(vh);
+        g_last_blit[7] = ps2::video_options();
+        wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, g_last_blit, sizeof g_last_blit);
+    }
+    WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
+    wgpuSurfaceGetCurrentTexture(g_surface, &st);
+    if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+        if (st.texture) wgpuTextureRelease(st.texture);
+        configure_surface();
+        return true;
+    }
+    WGPUTextureView target = wgpuTextureCreateView(st.texture, nullptr);
+    submit(target, g_have_previous);
 #ifndef __EMSCRIPTEN__
     wgpuSurfacePresent(g_surface);
 #endif
