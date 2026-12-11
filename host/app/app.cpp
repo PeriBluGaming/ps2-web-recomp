@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -267,6 +268,17 @@ int run_main_menu() {
     ps2ui::hide_main_menu();
     set_window_title(a.manifest.title);
 #ifdef PS2_TEST_HOOKS
+    // PS2_MENU_TEST_PRESSES="<frame>:<buttons>[:<frames>] ...": what --press gives the command line, for
+    // timing a game started from the main menu with the same input
+    if (const char *list = std::getenv("PS2_MENU_TEST_PRESSES")) {
+        std::istringstream specs(list);
+        std::string spec;
+        while (specs >> spec) {
+            ps2::Press press;
+            if (ps2::parse_press(spec, press)) ps2::g_options.presses.push_back(press);
+            else std::fprintf(stderr, "[app] PS2_MENU_TEST_PRESSES: cannot read %s\n", spec.c_str());
+        }
+    }
     if (test.on) {
         const std::string done = std::to_string(test.done + 1);
 #ifdef _WIN32
