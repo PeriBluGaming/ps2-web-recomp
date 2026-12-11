@@ -13,7 +13,8 @@ struct MenuText {
     const char *subtitle;
 };
 
-bool create_menu(const MenuText &text);
+// on_visibility runs whenever the menu opens (true) or closes (false), on the thread that drives it.
+bool create_menu(const MenuText &text, void (*on_visibility)(bool open));
 void destroy_menu();
 bool menu_open();
 void open_menu();

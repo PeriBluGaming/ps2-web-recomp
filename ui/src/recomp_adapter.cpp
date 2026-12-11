@@ -9,7 +9,8 @@ namespace ps2ui::recomp {
 namespace {
 
 RecompRuntimeUi *g_menu = nullptr;
-// M1 keeps the values in memory only; nothing reaches the emulation yet
+void (*g_on_visibility)(bool) = nullptr;
+// The values live in memory only; nothing reaches the emulation yet (M2 wires up pause and resume)
 int g_volume = 100, g_dim = RECOMP_RUNTIME_UI_DEFAULT_DIM_PERCENT, g_opacity = 100;
 
 int get_value(void *, const RecompRuntimeUiItem *item, int *out) {
@@ -41,7 +42,10 @@ int run_action(void *, const RecompRuntimeUiItem *item) {
     return 0;
 }
 
-void visibility_changed(void *, int open) { std::fprintf(stderr, "[ui] menu %s\n", open ? "opened" : "closed"); }
+void visibility_changed(void *, int open) {
+    std::fprintf(stderr, "[ui] menu %s\n", open ? "opened" : "closed");
+    if (g_on_visibility) g_on_visibility(open != 0);
+}
 
 RecompRuntimeUiInput to_recomp(Input input) {
     switch (input) {
@@ -58,7 +62,8 @@ RecompRuntimeUiInput to_recomp(Input input) {
 
 }
 
-bool create_menu(const MenuText &text) {
+bool create_menu(const MenuText &text, void (*on_visibility)(bool open)) {
+    g_on_visibility = on_visibility;
     // the descriptor and its strings must outlive the menu
     static RecompRuntimeUiStandardConfig config{};
     config.menu.title = text.title;
@@ -78,6 +83,7 @@ bool create_menu(const MenuText &text) {
 void destroy_menu() {
     if (g_menu) recomp_runtime_ui_destroy(g_menu);
     g_menu = nullptr;
+    g_on_visibility = nullptr;
 }
 
 bool menu_open() { return g_menu && recomp_runtime_ui_is_open(g_menu); }

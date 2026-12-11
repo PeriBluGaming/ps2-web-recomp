@@ -184,6 +184,7 @@ bool menu_key(const SDL_Event &e) {
     case SDL_SCANCODE_RETURN: in = Input::accept; break;
     case SDL_SCANCODE_ESCAPE:
     case SDL_SCANCODE_BACKSPACE: in = Input::back; break;
+    case SDL_SCANCODE_F11: return false;  // the window's own key (fullscreen) works under the menu too
     default: return true;  // the open menu holds the keyboard
     }
     recomp::menu_input(in, down, e.key.repeat != 0);
@@ -235,7 +236,11 @@ bool init(SDL_Window *window, const Options &options) {
         ImGui::DestroyContext();
         return false;
     }
-    recomp::create_menu({"PS2 Recomp", "M1 prototype - settings have no effect yet"});
+    // the open menu holds the game: it pauses the emulation and Resume (or closing it) goes on
+    recomp::create_menu({"PS2 Recomp", "Paused - settings have no effect yet"}, [](bool open) {
+        if (open) ps2::request_pause(ps2::pause_menu);
+        else ps2::resume(ps2::pause_menu);
+    });
     g.window = window;
     g.active = true;
     g.panel = options.start_visible;
