@@ -148,11 +148,31 @@ Ausgeschlossen wurden:
 
 Das GS-Dithering, das Driver dabei gezielt einschaltet, löst es ebenfalls nicht. Ohne Vergleich mit echter Hardware bleibt offen, ob die PS2 hier anders rechnet.
 
+## Stabilität bei 2× (12.12.2026)
+
+Langläufe bei 2× mit zufälliger Eingabe:
+- drei Läufe ohne Fenster nacheinander, je 30 000 Frames (10 Minuten Spielzeit),
+- ein 10-Minuten-Lauf im Fenster.
+
+Alle liefen ohne Absturz durch.
+
+**Absturz unter fremder GPU-Last (behoben, Commit `8d642c2`).** Liefen drei Instanzen gleichzeitig ohne Fenster, stürzten welche mit „Device lost“ ab. Bei 1× war es genauso, es hing also nicht an der Auflösung. Im Log stand zuerst „Not enough memory left“ beim Hochladen von Daten.
+
+Ursache: Der Render-Thread gab GPU-Arbeit ab, ohne je auf die GPU zu warten. Im Fenster bremst die Bildausgabe das von selbst, ohne Fenster nichts. Teilten sich mehrere Programme die GPU, fiel sie zurück. Die wartenden Uploads belegten dann immer mehr Speicher, bis wgpu keinen mehr bekam und das Gerät verlor.
+
+Jetzt wartet der Render-Thread einmal pro Halbbild, sodass höchstens vier Halbbilder bei der GPU offen sind. Hält die GPU mit, wartet er nie.
+
+Danach liefen drei gleichzeitige 2×-Instanzen fehlerfrei durch, mit denselben Zyklenzahlen wie einzeln. Auch im Spiel kann so etwas vorkommen, wenn nebenher etwas anderes die GPU stark belastet; dann wird das Spiel jetzt langsamer, statt abzustürzen.
+
+Im Fenster lief 2× danach 10 Minuten mit 49,97 fps. Zwei Ruckler von 250 und 279 ms gab es kurz vor Ladevorgängen. Die neue Wartestelle war daran nicht beteiligt (0 ms gewartet). Dieselben Ruckler zeigt auch der Spieltest mit dem alten Stand (bis 263 ms, siehe Offene Punkte).
+
+Absicherung: WWR bleibt bit-identisch (55 Bilder, 54 087 275 172 Zyklen), ctest unter Windows unverändert 8/10.
+
 ## Offene Punkte
 
 - Punkte im Licht von Laternen und Scheinwerfern bei Nacht (siehe oben). Weder Ursache noch Behebung sind geklärt.
 
-- Beim Laden wartet die Emulation gelegentlich 50–90 ms auf die Bildausgabe des Render-Threads (zuletzt 65 ms, gut eine Sekunde vor Ende eines Laufs). Das ist nicht störend, aber noch nicht untersucht.
+- Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
 
 - Nur ein Teil des Spiels ist getestet: Menüs, die erste Zwischensequenz und Fahren in der Stadt. Missionen, Zwischensequenzen mit Video, Speichern/Laden und Optionsmenüs sind noch nicht geprüft.
 - Bei 1× ist die GPU-Last etwas gesunken (CLUT-Änderung). 3× schafft die RTX 2060 SUPER noch nicht. Größter verbleibender Posten sind die vielen kleinen Batches pro Bild (etwa 246 Wechsel, vor allem durch kleine Zwischenziele mit gemeinsamem Z-Puffer).
