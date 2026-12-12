@@ -446,6 +446,8 @@ struct Setup {
     clut: u32,
     zmax: u32,
     dec: u32,
+    at: u32,
+    mip: u32,
     tf: Fmt,
     ff: Fmt,
     zf: Fmt,
@@ -501,6 +503,8 @@ fn load_setup(at: u32) -> Setup {
     s.clut = data[at + 22u];
     s.zmax = data[at + 23u];
     s.dec = data[at + 24u];
+    s.at = at;
+    s.mip = data[at + 25u];
     s.tf = fmt_of(s.tpsm, s.tbp, s.tbw);
     s.ff = fmt_of(s.fpsm, s.fbp, s.fbw);
     s.zf = fmt_of(s.zpsm, s.zbp, s.fbw);
@@ -622,6 +626,75 @@ fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
     let x0 = i32(floor(u));
     let y0 = i32(floor(v));
     return blend4(fetch(s, x0, y0, k), fetch(s, x0 + 1, y0, k), fetch(s, x0, y0 + 1, k), fetch(s, x0 + 1, y0 + 1, k), u - f32(x0), v - f32(y0));
+}
+
+// Mip level n of a setup: its base and width come from MIPTBP, its size and region clamp halve per level,
+// and the decoded copy only ever holds level 0.
+fn mip_level(s: Setup, n: u32) -> Setup {
+    var t = s;
+    if (n == 0u) {
+        return t;
+    }
+    let w = data[s.at + 25u + n];
+    t.tbp = w & 0x3FFFu;
+    t.tbw = w >> 16u;
+    t.tw = select(0u, s.tw - n, s.tw > n);
+    t.th = select(0u, s.th - n, s.th > n);
+    t.minu = s.minu >> n;
+    t.maxu = s.maxu >> n;
+    t.minv = s.minv >> n;
+    t.maxv = s.maxv >> n;
+    t.dec = 0xFFFFFFFFu;
+    t.tf = fmt_of(t.tpsm, t.tbp, t.tbw);
+    return t;
+}
+
+// The GS picks the level from Q alone: LOD = log2(1/|Q|) * 2^L + K, or K when LCM is set. Below or at
+// zero the texture is magnified and MMAG filters level 0; above, MMIN chooses the filter in a level
+// and whether the nearest level (rounded) or the two around LOD (blended) are used.
+fn sample_mip(s: Setup, u: f32, v: f32, q: f32, k: u32) -> u32 {
+    let mxl = s.mip & 7u;
+    if (mxl == 0u) {
+        return sample(s, u, v, k);
+    }
+    let mmin = (s.mip >> 3u) & 7u;
+    var lod = f32(i32(s.mip) >> 20u) / 16.0;
+    if (((s.mip >> 6u) & 1u) == 0u && !has(s, F_FST)) {
+        lod = lod + log2(1.0 / max(abs(q), 1e-30)) * f32(1u << ((s.mip >> 7u) & 3u));
+    }
+    if (lod <= 0.0) {
+        return sample(s, u, v, k);
+    }
+    var t = s;
+    if (mmin == 1u || mmin >= 4u) {
+        t.flags = t.flags | F_BILINEAR;
+    } else {
+        t.flags = t.flags & ~F_BILINEAR;
+    }
+    if (mmin < 2u || mmin > 5u) {
+        return sample(t, u, v, k);
+    }
+    lod = min(lod, f32(mxl));
+    if (mmin == 2u || mmin == 4u) {
+        let n = min(u32(lod + 0.5), mxl);
+        let d = f32(1u << n);
+        return sample(mip_level(t, n), u / d, v / d, k);
+    }
+    let n = u32(floor(lod));
+    let d = f32(1u << n);
+    let c0 = sample(mip_level(t, n), u / d, v / d, k);
+    let f = lod - f32(n);
+    if (n >= mxl || f <= 0.0) {
+        return c0;
+    }
+    let c1 = sample(mip_level(t, n + 1u), u / (d * 2.0), v / (d * 2.0), k);
+    var out = 0u;
+    for (var i = 0u; i < 32u; i = i + 8u) {
+        let a = f32((c0 >> i) & 0xFFu);
+        let b = f32((c1 >> i) & 0xFFu);
+        out = out | (u32(clamp(round(a + (b - a) * f), 0.0, 255.0)) << i);
+    }
+    return out;
 }
 
 fn blend4(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> u32 {
@@ -753,18 +826,18 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
     if (has(s, F_TME)) {
         var u: f32;
         var v: f32;
+        var q = at.q;
         if (has(s, F_FST)) {
             u = at.s / 16.0;
             v = at.t / 16.0;
         } else {
-            var q = at.q;
             if (q == 0.0) {
                 q = 1.0;
             }
             u = at.s / q * f32(1u << s.tw);
             v = at.t / q * f32(1u << s.th);
         }
-        let t = sample(s, u, v, k);
+        let t = sample_mip(s, u, v, q, k);
         let tr = i32(t & 0xFFu);
         let tg = i32((t >> 8u) & 0xFFu);
         let tb = i32((t >> 16u) & 0xFFu);
@@ -933,7 +1006,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
 }
 
 const PRIM_WORDS: u32 = 28u;
-const SETUP_WORDS: u32 = 25u;
+const SETUP_WORDS: u32 = 32u;
 
 fn fat(i: u32) -> f32 {
     return bitcast<f32>(data[i]);

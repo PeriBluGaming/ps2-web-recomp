@@ -38,7 +38,7 @@ constexpr std::uint32_t kParamStride = 256;
 constexpr std::uint32_t kClutSlots = 2048;
 constexpr std::uint32_t kClutEntries = 512;
 constexpr std::uint32_t kPrimWords = 28;
-constexpr std::uint32_t kSetupWords = 25;
+constexpr std::uint32_t kSetupWords = 32;
 constexpr std::uint32_t kDecodedWords = 4u << 20;
 constexpr std::uint32_t kDecodePrims = 64;
 
@@ -1186,6 +1186,19 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     w[22] = g_clut_slot;
     w[23] = z_max(zpsm);
     w[24] = 0xFFFFFFFFu;
+    // Mipmapping: TEX1 and the base and width of levels 1 to 6. Left at zero without mipmaps, so such
+    // setups stay as they were.
+    const std::uint32_t mxl = std::min<std::uint32_t>(static_cast<std::uint32_t>(c.tex1 >> 2) & 7u, 6u);
+    for (int i = 25; i < 32; ++i) w[i] = 0;
+    if ((flags & 2u) && mxl) {
+        w[25] = mxl | ((static_cast<std::uint32_t>(c.tex1 >> 6) & 7u) << 3) | ((static_cast<std::uint32_t>(c.tex1) & 1u) << 6) |
+                ((static_cast<std::uint32_t>(c.tex1 >> 19) & 3u) << 7) | ((static_cast<std::uint32_t>(c.tex1 >> 32) & 0xFFFu) << 20);
+        for (std::uint32_t n = 1; n <= mxl; ++n) {
+            const std::uint64_t r = n <= 3 ? c.miptbp1 : c.miptbp2;
+            const std::uint64_t f = r >> (((n - 1) % 3) * 20);
+            w[25 + n] = (static_cast<std::uint32_t>(f) & 0x3FFFu) | ((static_cast<std::uint32_t>(f >> 14) & 0x3Fu) << 16);
+        }
+    }
     return flags;
 }
 
@@ -1477,6 +1490,10 @@ void draw(const State &st, const Vertex *v, int count) {
             const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
             const int tex_w = std::max(1 << tw, static_cast<int>(w[18] >> 16) + 1), tex_h = std::max(1 << th, static_cast<int>(w[19] >> 16) + 1);
             cache.tex = region(w[12], w[13], w[14], 0, 0, tex_w - 1, tex_h - 1);
+            for (std::uint32_t n = 1; n <= (w[25] & 7u); ++n) {
+                const Range level = region(w[25 + n] & 0x3FFFu, w[25 + n] >> 16, w[14], 0, 0, std::max(tex_w >> n, 1) - 1, std::max(tex_h >> n, 1) - 1);
+                cache.tex.add(level.lo, level.hi);
+            }
         }
     }
     const std::uint32_t *setup = cache.setup;
