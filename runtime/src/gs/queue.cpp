@@ -3,6 +3,8 @@
 #include "ps2/diag.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <climits>
 #include <cmath>
@@ -101,25 +103,40 @@ void Ring::start(std::size_t capacity) {
 
 void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *data, std::uint32_t bytes) {
     const std::uint64_t need = sizeof(Header) + align16(bytes);
+    if (need > capacity_) {
+        std::fprintf(stderr, "[queue] an entry of %llu bytes does not fit a ring of %llu\n", static_cast<unsigned long long>(need),
+                     static_cast<unsigned long long>(capacity_));
+        std::abort();
+    }
     std::uint64_t head = head_.load(std::memory_order_relaxed);
+    bool waited = false;
     for (;;) {
         const std::uint64_t pos = head % capacity_;
-        const std::uint64_t pad = pos + need > capacity_ ? capacity_ - pos : 0;
         const std::uint32_t seen = freed_.load(std::memory_order_acquire);
-        if (head + pad + need - tail_.load(std::memory_order_acquire) <= capacity_) {
-            if (pad) {
-                const Header wrap{kWrap, 0, 0, 0};
-                std::memcpy(buffer_.get() + pos, &wrap, sizeof wrap);
-                head += pad;
-            }
-            break;
+        // An entry that does not fit before the end of the buffer goes to its start. The wrap marker is
+        // published on its own as soon as it fits: waiting until the whole entry fits counted the skipped
+        // end as used, and an entry larger than the space before the write position never fitted, not
+        // even in an empty ring, so producer and consumer waited for each other forever.
+        const bool wraps = pos + need > capacity_;
+        const auto room = [&] { return head + (wraps ? sizeof(Header) : need) - tail_.load(std::memory_order_acquire) <= capacity_; };
+        if (room()) {
+            if (!wraps) break;
+            const Header wrap{kWrap, 0, 0, 0};
+            std::memcpy(buffer_.get() + pos, &wrap, sizeof wrap);
+            head += capacity_ - pos;
+            head_.store(head, std::memory_order_release);
+            posted_.fetch_add(1);
+            wake_consumer();
+            continue;
         }
         producer_waiting_.store(1);
-        if (head + pad + need - tail_.load() > capacity_) {
+        waited = true;
+        if (!room()) {
             const diag::Scope timer(g_role == Role::Vu ? diag::vu_wait_ring : diag::emu_wait_ring);
             wait(freed_, seen);
         }
     }
+    if (waited) producer_waiting_.store(0);
     std::uint8_t *at = buffer_.get() + head % capacity_;
     const Header h{type, bytes, arg0, arg1};
     std::memcpy(at, &h, sizeof h);
@@ -141,6 +158,9 @@ bool Ring::peek(Header &header, const std::uint8_t *&payload) {
         }
         tail += capacity_ - pos;
         tail_.store(tail, std::memory_order_release);
+        // skipping the end frees it too: a producer may wait for that room
+        freed_.fetch_add(1);
+        if (producer_waiting_.load()) notify(freed_);
     }
     return false;
 }
@@ -148,7 +168,10 @@ bool Ring::peek(Header &header, const std::uint8_t *&payload) {
 void Ring::pop(const Header &header) {
     tail_.store(tail_.load(std::memory_order_relaxed) + sizeof(Header) + align16(header.bytes), std::memory_order_release);
     freed_.fetch_add(1);
-    if (producer_waiting_.exchange(0)) notify(freed_);
+    // The flag is only read here and cleared by the producer once it has room: clearing it here
+    // could swallow the flag the producer had just set again before its next wait, and nothing
+    // woke it after that.
+    if (producer_waiting_.load()) notify(freed_);
 }
 
 void Ring::wake() {
