@@ -15,6 +15,9 @@
 #include <deque>
 #include <fstream>
 #include <vector>
+#ifndef __EMSCRIPTEN__
+#include <thread>
+#endif
 
 namespace ps2::iop::sio2 {
 
@@ -315,6 +318,10 @@ void run_transfer() {
 
 }
 
+namespace {
+void finish_write();
+}
+
 void reset() {
     std::memset(g_send3, 0, sizeof g_send3);
     std::memset(g_ctrl1, 0, sizeof g_ctrl1);
@@ -332,6 +339,7 @@ void reset() {
         f.rumble.store(0);
     }
     g_dma[0] = g_dma[1] = Dma{};
+    finish_write();
     load_card();
 }
 
@@ -340,39 +348,107 @@ namespace {
 // Writes the card file. Natively it goes through a temporary file that then replaces the card, so a
 // crash or a full disk never leaves half a card behind; a card that could not be written stays
 // dirty and is tried again.
-bool write_card(std::string *error) {
-    Card &c = g_card;
+bool write_card_file(const std::string &path, const std::vector<std::uint8_t> &data, std::string *error) {
 #ifdef __EMSCRIPTEN__
-    std::ofstream out(g_options.memcard_path, std::ios::binary | std::ios::trunc);
-    if (out) out.write(reinterpret_cast<const char *>(c.data.data()), static_cast<std::streamsize>(c.data.size()));
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (out) out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
     if (!out) {
-        if (error) *error = "cannot write " + g_options.memcard_path;
+        if (error) *error = "cannot write " + path;
         return false;
     }
     out.close();
+    return true;
 #else
-    if (!files::write_atomic(g_options.memcard_path, c.data.data(), c.data.size(), error)) return false;
+    return files::write_atomic(path, data.data(), data.size(), error);
 #endif
+}
+
+void card_saved() {
+    if (g_options.on_memcard_saved) g_options.on_memcard_saved();
+}
+
+bool write_card(std::string *error) {
+    Card &c = g_card;
+    if (!write_card_file(g_options.memcard_path, c.data, error)) return false;
     c.dirty = false;
     c.quiet = 0;
-    if (g_options.on_memcard_saved) g_options.on_memcard_saved();
+    card_saved();
     return true;
 }
+
+#ifndef __EMSCRIPTEN__
+// The flush after a quiet spell writes a copy of the card on its own thread: writing and syncing
+// 8.6 MB took a quarter of a second, a visible hang when a game saved. The emulation only copies
+// the card; the result is taken up at the next flush, a failed write makes the card dirty again.
+struct Writer {
+    std::thread thread;
+    std::vector<std::uint8_t> data;
+    std::string path, error;
+    bool ok = false;
+    std::atomic<bool> done{false};
+    ~Writer() {
+        if (thread.joinable()) thread.join();
+    }
+} g_writer;
+
+// Waits for a write in flight and takes up its result.
+void finish_write() {
+    Writer &w = g_writer;
+    if (!w.thread.joinable()) return;
+    w.thread.join();
+    if (w.ok) {
+        card_saved();
+    } else {
+        g_card.dirty = true;
+        g_card.quiet = 0;
+        std::fprintf(stderr, "[mc] %s\n", w.error.c_str());
+    }
+}
+
+void start_write() {
+    Writer &w = g_writer;
+    Card &c = g_card;
+    w.data = c.data;
+    w.path = g_options.memcard_path;
+    w.error.clear();
+    w.done.store(false);
+    c.dirty = false;
+    c.quiet = 0;
+    w.thread = std::thread([] {
+        Writer &w = g_writer;
+        w.ok = write_card_file(w.path, w.data, &w.error);
+        w.done.store(true, std::memory_order_release);
+    });
+}
+#else
+void finish_write() {}
+#endif
 
 }
 
 void flush_cards() {
     Card &c = g_card;
+#ifndef __EMSCRIPTEN__
+    if (g_writer.thread.joinable()) {
+        if (!g_writer.done.load(std::memory_order_acquire)) return;
+        finish_write();
+    }
+#endif
     if (!c.dirty || ++c.quiet < 50) return;
+#ifndef __EMSCRIPTEN__
+    start_write();
+#else
     std::string error;
     if (!write_card(&error)) {
         // try again after another quiet spell instead of every frame
         c.quiet = 0;
         std::fprintf(stderr, "[mc] %s\n", error.c_str());
     }
+#endif
 }
 
 bool save_cards(std::string &error) {
+    finish_write();
     Card &c = g_card;
     if (!c.present || !c.dirty || g_options.memcard_path.empty()) return true;
     if (!write_card(&error)) {
@@ -383,7 +459,10 @@ bool save_cards(std::string &error) {
     return true;
 }
 
-bool cards_unsaved() { return g_card.present && g_card.dirty; }
+bool cards_unsaved() {
+    finish_write();
+    return g_card.present && g_card.dirty;
+}
 
 std::uint32_t read(std::uint32_t a) {
     if (a >= 0x1F808200u && a < 0x1F808240u) return g_send3[(a - 0x1F808200u) / 4];
