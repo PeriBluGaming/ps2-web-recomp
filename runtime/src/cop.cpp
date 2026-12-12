@@ -27,6 +27,7 @@ std::uint32_t cfc2(Cpu &c, std::uint32_t reg) {
     case 22: return v.q;
     case 26: return v.tpc;
     case 27: return v.cmsar0;
+    case 28: return 0;  // FBRST: its reset bits read back as 0, the debug enables stay off
     case 29: return 0;
     default:
         std::fprintf(stderr, "[vu0] cfc2 %u\n", reg);
