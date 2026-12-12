@@ -1,0 +1,68 @@
+# Driver: Parallel Lines – Testport mit dem aktuellen Framework
+
+Stand: 12.12.2026, Branch `fix/driver-parallel-lines`
+
+Ziel war es, Driver: Parallel Lines (PAL, Europa) mit dem aktuellen Framework zu rekompilieren. Dabei durfte Wild Wild Racing (WWR) in keiner Weise beeinträchtigt werden.
+
+## Ergebnis
+
+| | erster Port | jetzt |
+|---|---|---|
+| Start | Halt nach 5,3 Mio. Zyklen (Sprung auf Adresse 0) | Menüs, Zwischensequenz und freie Fahrt durch die Stadt mit HUD |
+| Geschwindigkeit im Spiel (Fenster, Vulkan) | – | 50,02 fps = 1,000× Echtzeit (PAL) |
+| längster Frame (12 000 Frames) | – | 29,5 ms, kein Stall über 50 ms |
+| Audio | – | 48 017 Samples/s; keine Aussetzer außer einem beim Start |
+| interpretierter Code | – | keine EE-Interpreter-Einsprünge, 0 interpretierte VU1-Aufrufe |
+
+Spielinhalte, Bilder und generierter Code bleiben lokal und sind nicht im Repository.
+
+## Gefundene Ursachen und Änderungen
+
+### 1. Das Spiel schreibt Aufrufe in seinem eigenen Code um (Commit `b044338`)
+
+**Symptom:** `operator new` erhielt von `malloc` einen Nullzeiger. Das Spiel sprang danach auf Adresse 0 und hielt an.
+
+**Ursache:** Beim Start ersetzt Driver in den libc-Funktionen `malloc`, `free`, `memalign` und `realloc` die `jal`-Befehle durch Sprünge zu seinem eigenen Speicherverwalter. Der rekompilierte Code enthielt aber noch die ursprünglichen Ziele. So landete der Aufruf in der libc-Version, deren Heap nie eingerichtet wurde.
+
+**Änderung:**
+- Explore-Läufe vergleichen den geladenen Code mit dem Stand am Laufende (`--code-patches`). Jeder umgeschriebene `j`/`jal`-Befehl wird gemeldet.
+- `port.py` und `port.sh` sammeln diese Stellen in `games/<name>/dynamic.txt`.
+- `eerecomp --dynamic` übersetzt genau diese Stellen als Sprünge, deren Ziel zur Laufzeit aus dem Speicher gelesen wird. Dafür wird der vorhandene Mechanismus für dynamische Sprünge verwendet.
+
+Bei Driver sind das fünf Stellen. WWR schreibt keine Aufrufe um: Sein neu übersetzter Code ist bitgleich zum alten.
+
+### 2. Die GPU war der Engpass (Commit `97260ce`)
+
+**Messung vorher:** 41,4 fps (bei 50 Soll), GPU zu etwa 100 % ausgelastet. Es gab rund 1 070 Raster-Dispatches pro Frame. Fast alle Batch-Wechsel hatten denselben Grund: Das Spiel zeichnet jedes Objekt abwechselnd in zwei Framebuffer (CT16S, gleiche Breite) über denselben Z-Puffer. Jeder Wechsel beendete den Batch.
+
+**Änderung:** Ein Batch darf jetzt zusätzlich in einen zweiten Framebuffer schreiben. Bedingungen dafür:
+- gleiche Breite und gleicher Z-Puffer;
+- beide Framebuffer, der Z-Puffer und alle Texturen, die der Batch liest, überschneiden sich im GS-Speicher nicht;
+- das wird bei jedem neuen Primitiv über das gewachsene Rechteck geprüft.
+
+Der Shader liest den Framebuffer ohnehin pro Primitiv und arbeitet die Primitive eines Pixels in ihrer Reihenfolge ab. Das Ergebnis bleibt deshalb exakt gleich. Batches mit nur einem Ziel verhalten sich wie bisher.
+
+**Messung nachher:** 50,02 fps, mittlere Framezeit 20,0 ms, GPU etwa 84 %.
+
+### 3. Diagnose für PAL-Spiele (Commit `a590f98`)
+
+Die Diagnose rechnete fest mit 60 Hz. Ein PAL-Spiel mit vollen 50 fps erschien deshalb als „0,83× Echtzeit“, und der ganze Lauf galt als ein einziges „slow“-Ereignis. Die Schwellen sind jetzt 90 % bzw. 95 % der Bildrate des Spiels. Für NTSC-Spiele wie WWR ändert sich nichts (54/57 fps).
+
+## Absicherung von Wild Wild Racing
+
+| Prüfung | Ergebnis |
+|---|---|
+| WWR neu übersetzt (mit `--dynamic`-Unterstützung) | generierter Code bitgleich (SHA-256) |
+| Headless 7 500 Frames | 36 883 590 286 Zyklen, unverändert |
+| Headless 11 000 Frames mit Rennen, 55 Bilder alt gegen neu | alle 55 Bilder identisch, 54 087 275 172 Zyklen in beiden |
+| Driver, 12 000 Frames, 60 Bilder alt gegen neu (GPU-Änderung) | alle 60 Bilder identisch |
+| ctest Windows (UI-Build) | 8/10, nur die bekannten `gt3_state` und `gt3_core` |
+| ctest Linux | 9/10, nur das bekannte `gt3_state` |
+| Linux headless 1 500 Frames (beide Builds) | 7 390 676 414 Zyklen, unverändert |
+
+## Offene Punkte
+
+- Nur ein Teil des Spiels ist getestet: Menüs, die erste Zwischensequenz und Fahren in der Stadt. Missionen, Zwischensequenzen mit Video, Speichern/Laden und Optionsmenüs sind noch nicht geprüft.
+- Die GPU läuft mit etwa 84 % ohne viel Reserve. Szenen mit mehr Verkehr oder Effekten könnten unter 50 fps fallen.
+- Beim Explore-Lauf meldet das Spiel ein einmaliges `cfc2 28` auf VU0 (bisher ohne sichtbare Folgen).
+- Ein persönlicher Spieltest steht noch aus.
