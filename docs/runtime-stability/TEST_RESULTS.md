@@ -146,7 +146,16 @@ Beim Laden der Strecke (vor dem Rennen) brauchte die Emulation im DX12-Lauf einm
 | Linux (WSL), Builds ohne/mit UI und Diagnose-Build | Exit 0 |
 | `ctest` Linux | 9 von 10; nur `gt3_state` (bekannt) |
 | Determinismus Linux, 1500 Frames | 7 390 676 414 Zyklen ohne und mit UI, unverändert (die Menümusik endet erst später) |
-| Hörprobe Soundeffekte | steht aus (persönlicher Test) |
+| Hörprobe Soundeffekte | bestanden im zweiten persönlichen Test (Abschnitt 6.2) |
+
+### 6.2 Persönliche Tests am lokalen Bildschirm (Diagnose-Build mit UI, Menüstart)
+
+| Test | Stand | Ergebnis |
+|---|---|---|
+| 1 (2026-12-12, nach F1–F4) | 9718 Frames, 161,6 s | 60,12 fps, 1,002× Echtzeit, längster Frame 99,7 ms; Ereignisse nur `startup` und `loading` (2 Stalls, 2 Unterläufe), 16,8 ms Stille pro Minute; keine F9-Markierung. Eindruck: keine Ruckler, Musik gut, **Motor- und Crash-Geräusche fehlen** → H13/F5 |
+| 2 (2026-12-12, nach F5) | 5347 Frames, 88,8 s | 60,23 fps, 1,004× Echtzeit, längster Frame 79,0 ms; 4 Stalls von 50–79 ms, alle im Kontext `loading` (Sekunde 22–25, Emulationsarbeit beim Laden), 1 Unterlauf beim Start, 14,4 ms Stille pro Minute; keine F9-Markierung, kein Ereignis im Spielverlauf. Eindruck: **Spieltest erfolgreich**, Soundeffekte hörbar |
+
+Die Render-Hänger aus den Langläufen (Abschnitt 4) traten am lokalen Bildschirm in beiden Tests nicht auf. Die Diagnosedateien bleiben lokal.
 
 ## 7. Nicht getestet
 

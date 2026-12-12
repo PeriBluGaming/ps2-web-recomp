@@ -14,7 +14,7 @@ Beide Probleme aus dem Spieltest nach M3 sind auf ihre Ursachen zurückgeführt 
   - Das Problem bestand schon im Original-Windows-Port. Es hängt weder an der UI noch am Grafik-Backend.
 - **P1 (schlechter Ton im Rennen):** direkte Folge von P2. Der Soundchip erzeugt Samples im Takt der emulierten Zeit. Lief die Emulation mit 0,76× Echtzeit, fehlten 23 % der Samples, und das Gerät spielte Stille. Mit P2 verschwindet P1.
 - **Mikroruckeln:** Das Frame-Pacing gab Frames paarweise frei. Es läuft jetzt nach einer gleichmäßigen Uhr, die die Audio-Queue nur nachregelt (F3).
-- **Nachtrag aus dem persönlichen Test (2026-12-12):** Das Rennen lief ruckelfrei (60,1 fps, 1,002× Echtzeit), und die Musik klang gut. Motor- und Crash-Geräusche fehlten aber. Ursache war ein älterer SPU2-Fehler (H13): Nach dem Ende der Menümusik überschrieb deren Datenstrom den ganzen Soundspeicher samt Effektbank. Behoben mit F5; eine Hörprobe steht noch aus.
+- **Nachtrag aus dem persönlichen Test (2026-12-12):** Das Rennen lief ruckelfrei (60,1 fps, 1,002× Echtzeit), und die Musik klang gut. Motor- und Crash-Geräusche fehlten aber. Ursache war ein älterer SPU2-Fehler (H13): Nach dem Ende der Menümusik überschrieb deren Datenstrom den ganzen Soundspeicher samt Effektbank. Behoben mit F5. Der zweite persönliche Test war erfolgreich: 60,2 fps, Effekte hörbar, keine Ereignisse im Spielverlauf, keine Render-Hänger (`TEST_RESULTS.md`, Abschnitt 6.2).
 
 Ergebnis im Rennen, Vulkan und DX12:
 
@@ -172,7 +172,8 @@ Branch `fix/runtime-performance-audio`, abgezweigt vom M3-Stand `9529791`:
 | `456eb75` | Diagnose: Markierung langsamer Render-Schritte (`diag::SlowStep`) |
 | `33ca7cf` | Dokumentation `docs/runtime-stability/` |
 | `8ac4c72` | F5: SPU2-Block-DMA bei Transfermodus „Stop“ |
-| (dieser Commit) | Dokumentation F5 und persönlicher Test |
+| `99e0652` | Dokumentation F5 |
+| (dieser Commit) | Ergebnis des zweiten persönlichen Tests |
 
 Nichts wurde gepusht, kein Pull Request erstellt. Das Backup von `feature/recomp-ui-integration` ist vorbereitet, aber nicht gepusht.
 
@@ -180,7 +181,7 @@ Nichts wurde gepusht, kein Pull Request erstellt. Das Backup von `feature/recomp
 
 ## 9. Empfehlung für M4
 
-**GO unter Vorbehalt.** Die nachgewiesenen Ursachen von P1 und P2 sind behoben und auf beiden Backends in Langläufen gemessen. Regressionstests und Determinismus sind unverändert.
+**GO.** Die nachgewiesenen Ursachen von P1 und P2 sind behoben und auf beiden Backends in Langläufen gemessen. Die fehlenden Soundeffekte (H13) sind mit F5 behoben. Der persönliche Test am lokalen Bildschirm war erfolgreich, und die Render-Hänger traten dort nicht auf. Die beiden Bedingungen unten sind damit erfüllt. M4 beginnt erst nach ausdrücklicher Freigabe.
 
 M4 sollte erst beginnen, wenn zwei Bedingungen erfüllt sind:
 
