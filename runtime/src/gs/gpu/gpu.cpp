@@ -152,6 +152,10 @@ struct Batch {
     std::uint32_t texflushes = 0;
     int rx0 = 0, ry0 = 0, rx1 = -2, ry1 = -2;
     Range fb_range, z_range;
+    // a second frame buffer the batch draws into (see join_second_frame)
+    bool two = false;
+    std::uint32_t fbp2 = 0, fpsm2 = 0;
+    Range fb2_range;
 } g_batch;
 
 struct SetupCache {
@@ -680,7 +684,10 @@ void flush_batch() {
     note_raster(prims, tiles, total, snapshot);
     g_commands.push_back({kRaster, std::min(tiles, 1024u), (tiles + 1023) / 1024, param});
     mark_rendered(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy));
+    if (b.two) mark_rendered(pages(b.fbp2, b.fbw, b.fpsm2, b.minx, b.miny, b.maxx, b.maxy));
     if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy));
+    b.two = false;
+    b.fb2_range = Range{};
     b.prims.clear();
     b.setups.clear();
     b.boxes.clear();
@@ -699,13 +706,14 @@ void batch_ranges() {
     b.ry1 = b.maxy;
     b.fb_range = region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
     b.z_range = region(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
+    b.fb2_range = b.two ? region(b.fbp2, b.fbw, b.fpsm2, b.minx, b.miny, b.maxx, b.maxy) : Range{};
 }
 
 bool batch_conflict(const Range &r, bool clut) {
     Batch &b = g_batch;
     if (b.prims.empty()) return false;
     batch_ranges();
-    if (b.fb_range.overlaps(r.lo, r.hi)) return true;
+    if (b.fb_range.overlaps(r.lo, r.hi) || b.fb2_range.overlaps(r.lo, r.hi)) return true;
     if (b.zte && b.z_range.overlaps(r.lo, r.hi)) return true;
     if (!clut)
         for (const Range &t : g_batch_reads)
@@ -1422,6 +1430,34 @@ bool init(Mode m) {
     return true;
 }
 
+// Some games draw each object into two frame buffers in turn, over one Z buffer (Driver: Parallel Lines,
+// about 900 switches a frame). The raster shader takes each primitive's frame buffer from its setup and runs
+// the primitives of a pixel in their order, so one batch can hold both frames while their memory, the Z
+// buffer and everything the batch reads stay apart. That is checked over the grown box for every primitive.
+bool frames_apart(std::uint32_t fbp2, std::uint32_t fpsm2, std::uint32_t flags, const Range &tex, int minx, int miny, int maxx, int maxy) {
+    const Batch &b = g_batch;
+    const int x0 = std::min(b.minx, minx), y0 = std::min(b.miny, miny), x1 = std::max(b.maxx, maxx), y1 = std::max(b.maxy, maxy);
+    const Range first = region(b.fbp, b.fbw, b.fpsm, x0, y0, x1, y1), second = region(fbp2, b.fbw, fpsm2, x0, y0, x1, y1),
+                z = region(b.zbp, b.fbw, b.zpsm, x0, y0, x1, y1);
+    const auto apart = [&](const Range &r) { return !r.overlaps(first.lo, first.hi) && !r.overlaps(second.lo, second.hi) && !r.overlaps(z.lo, z.hi); };
+    if (first.overlaps(second.lo, second.hi) || first.overlaps(z.lo, z.hi) || second.overlaps(z.lo, z.hi)) return false;
+    for (const Range &r : g_batch_reads)
+        if (!apart(r)) return false;
+    return !(flags & 2u) || apart(tex);
+}
+
+bool join_second_frame(std::uint64_t key, const std::uint32_t *setup, std::uint32_t flags, const Range &tex, int minx, int miny, int maxx, int maxy) {
+    Batch &b = g_batch;
+    if (b.prims.empty() || (key >> 26) != (b.key >> 26) || setup[2] != b.fbw) return false;
+    if (b.two) return setup[1] == b.fbp2 && setup[3] == b.fpsm2;
+    if (!frames_apart(setup[1], setup[3], flags, tex, minx, miny, maxx, maxy)) return false;
+    b.two = true;
+    b.fbp2 = setup[1];
+    b.fpsm2 = setup[3];
+    b.rx1 = -2;  // batch_ranges computes the second frame's range
+    return true;
+}
+
 void draw(const State &st, const Vertex *v, int count) {
     if (g_image.active && !g_image.pending.empty()) flush_image();
     std::uint64_t attr = st.prim;
@@ -1541,15 +1577,18 @@ void draw(const State &st, const Vertex *v, int count) {
     Batch &b = g_batch;
     const bool zte = flags & 512u;
     const std::uint64_t key = cache.key;
-    if (b.key != ~0ull && b.key != key) emit_all();
     const Range &tex = cache.tex;
+    if (b.key != ~0ull && b.key != key && !join_second_frame(key, setup, flags, tex, minx, miny, maxx, maxy)) emit_all();
+    if (b.two && !frames_apart(b.fbp2, b.fpsm2, flags, tex, minx, miny, maxx, maxy)) emit_all();
     if (flags & 2u) {
         if (!b.prims.empty()) {
             batch_ranges();
-            const auto written = [&](const Range &t) { return t.overlaps(b.fb_range.lo, b.fb_range.hi) || (b.zwrite && t.overlaps(b.z_range.lo, b.z_range.hi)); };
+            const auto written = [&](const Range &t) {
+                return t.overlaps(b.fb_range.lo, b.fb_range.hi) || t.overlaps(b.fb2_range.lo, b.fb2_range.hi) || (b.zwrite && t.overlaps(b.z_range.lo, b.z_range.hi));
+            };
             int rect[4];
             if (written(tex)) {
-                if (!texel_rect(setup, v, count, prim, fst, rect)) {
+                if (b.two || !texel_rect(setup, v, count, prim, fst, rect)) {
                     emit_all();
                 } else {
                     const Range used = region(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3]);
