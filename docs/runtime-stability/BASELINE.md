@@ -86,7 +86,7 @@ Ergänzend: `PS2_GPU_PROFILE=<von>,<bis>,<datei>` (bereits vorhanden) für die G
 | Ereignis | Schwelle |
 |---|---|
 | `stall` | ein Frame länger als 50 ms (mehr als drei Frame-Perioden) |
-| `slow` | Mittel der letzten 60 Frames unter 54 fps (90 %), Ende bei 57 fps (95 %) |
+| `slow` | Mittel der letzten 60 Frames unter 90 % der Bildrate (54 fps bei NTSC, 45 fps bei PAL), Ende bei 95 % (57 bzw. 47,5 fps) |
 | `underrun` | das Audio-Gerät bekommt Stille, obwohl nicht pausiert; Unterläufe innerhalb von 30 Frames zählen als ein Ereignis |
 
 Jedes Ereignis bekommt eine Zeile in `events.csv` und eine eigene Datei mit den 300 Frames davor und danach (Ringpuffer der letzten 3600 Frames). Kontext: `startup` (erste 5 s), `pause` (Pause oder Fortsetzen in der Nähe), `window` (Größenänderung oder Vollbild), `loading` (Disc-Zugriffe in der Nähe), sonst `gameplay`; dazu `+user_mark`, wenn der Spieler mit F9 markiert hat. Pausierte Frames setzen das gleitende Fenster zurück und zählen nicht als Einbruch.

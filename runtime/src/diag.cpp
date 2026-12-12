@@ -38,9 +38,12 @@ namespace {
 
 // Thresholds of the event detection (documented in docs/runtime-stability/BASELINE.md).
 constexpr double kStallMs = 50.0;         // one frame longer than three frame periods
-constexpr double kSlowFps = 54.0;         // the last 60 frames below 90 % of 60 fps ...
-constexpr double kRecoveredFps = 57.0;    // ... until they are back at 95 %
+constexpr double kSlow = 0.90;            // the last 60 frames below 90 % of the frame rate (54 fps at 60 Hz) ...
+constexpr double kRecovered = 0.95;       // ... until they are back at 95 %
 constexpr int kRollingFrames = 60;
+
+// the game's frame rate: 50 for a PAL game, 60 for NTSC
+double frame_rate() { return g_options.pal ? 50.0 : 60.0; }
 constexpr int kContextFrames = 300;       // frames written before and after an event (5 s)
 constexpr std::size_t kRingFrames = 3600; // last minute kept for the event windows
 constexpr int kUnderrunMergeFrames = 30;  // underruns closer than this are one event
@@ -265,14 +268,15 @@ void detect(const Record &r) {
         g_rolling_sum -= g_rolling.front();
         g_rolling.pop_front();
     }
-    const double fps = g_rolling.size() == kRollingFrames ? 1000.0 * kRollingFrames / g_rolling_sum : 60.0;
+    const double rate = frame_rate();
+    const double fps = g_rolling.size() == kRollingFrames ? 1000.0 * kRollingFrames / g_rolling_sum : rate;
     if (r.dt_ms > kStallMs) {
         Event &e = open_event("stall", r);
         e.duration_ms = e.worst_dt = r.dt_ms;
         e.worst_fps = 1000.0 / r.dt_ms;
         e.open = false;
     }
-    if (!g_slow && fps < kSlowFps) {
+    if (!g_slow && fps < kSlow * rate) {
         g_slow = true;
         Event &e = open_event("slow", r);
         e.first = r.frame >= kRollingFrames ? r.frame - kRollingFrames + 1 : 0;
@@ -284,9 +288,9 @@ void detect(const Record &r) {
                 e.worst_fps = std::min(e.worst_fps, fps);
                 e.worst_dt = std::max(e.worst_dt, r.dt_ms);
                 e.duration_ms = r.t_ms - e.t_ms;
-                if (fps >= kRecoveredFps) e.open = false;
+                if (fps >= kRecovered * rate) e.open = false;
             }
-        if (fps >= kRecoveredFps) g_slow = false;
+        if (fps >= kRecovered * rate) g_slow = false;
     }
     if (r.d[audio_underrun]) {
         Event *merge = nullptr;
@@ -365,7 +369,7 @@ static void write_summary() {
     std::fprintf(f, "PS2 runtime diagnostics\n\n");
     std::fprintf(f, "frames recorded (without pauses): %llu over %.1f s\n", static_cast<unsigned long long>(t.frames), seconds);
     if (seconds > 0) {
-        std::fprintf(f, "average speed: %.2f fps (%.3f x real time)\n", static_cast<double>(t.frames) / seconds, static_cast<double>(t.frames) / 60.0 / seconds);
+        std::fprintf(f, "average speed: %.2f fps (%.3f x real time)\n", static_cast<double>(t.frames) / seconds, static_cast<double>(t.frames) / frame_rate() / seconds);
         std::fprintf(f, "audio produced: %.0f sample frames per second (48000 is full speed)\n", static_cast<double>(t.produced) / seconds);
         std::fprintf(f, "audio silence from underruns: %.1f ms per minute\n", static_cast<double>(t.underrun) / 48.0 / (seconds / 60.0));
     }
@@ -383,7 +387,7 @@ static void write_summary() {
     std::fprintf(f, "\nstall: a frame over %.0f ms; slow: the last %d frames below %.0f fps; underrun: the sound device got silence.\n"
                     "Context: startup (first %.0f s), pause, window (resize or fullscreen), loading (disc reads nearby), gameplay;\n"
                     "+user_mark: F9 was pressed nearby.\n",
-                 kStallMs, kRollingFrames, kSlowFps, kStartupMs / 1000.0);
+                 kStallMs, kRollingFrames, kSlow * frame_rate(), kStartupMs / 1000.0);
     std::fclose(f);
 }
 
