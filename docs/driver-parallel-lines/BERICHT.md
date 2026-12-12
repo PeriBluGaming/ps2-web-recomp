@@ -71,9 +71,19 @@ Gespielt wurde im Fenster mit Tastatur und Diagnosebuild, in zwei Läufen. Urtei
 
 Lenkung: Driver lenkt nur mit dem linken Analogstick, nicht mit dem Steuerkreuz. Das gilt auch beim Fahren mit gedrücktem Gas, gemessen ab einem Savestate. Das Pad liefert die Daten des Steuerkreuzes korrekt, auch im druckempfindlichen Modus. Auf der Tastatur lenkt man deshalb mit J/L, die Pfeiltasten sind das Steuerkreuz. Nach diesem Hinweis lief der Test ohne Probleme.
 
+## Die Hänger aus dem Spieltest
+
+In beiden Läufen gab es je einen einzelnen Hänger von 250–320 ms mit kurzem Tonaussetzer. Die Ursachen waren verschieden.
+
+**Lauf 2, 255 ms: das Schreiben der Memory Card (Commit `6882803`).** In diesem Frame rechnete der Emulations-Thread selbst 243 ms, ohne Disc-Zugriffe und ohne Interpreter. Die Kartendatei bekam genau zu diesem Zeitpunkt ihren Zeitstempel (Profil gespeichert). Das Framework schrieb die 8,6 MB große Kartendatei nach 50 ruhigen Frames im Emulations-Thread: erst in eine Temporärdatei, dann mit `FlushFileBuffers` auf die Platte, dann per Umbenennen an ihren Platz. Jetzt kopiert der Emulations-Thread die Karte nur noch, und ein eigener Thread schreibt die Kopie auf demselben sicheren Weg. Das Ergebnis wird beim nächsten Flush übernommen. Schlägt das Schreiben fehl, gilt die Karte wieder als ungespeichert und der Versuch wird wiederholt. Explizites Speichern beim Beenden, `cards_unsaved` und Reset warten auf einen laufenden Schreibvorgang. Im Web-Build ändert sich nichts.
+
+**Lauf 1, 315 ms: Der Render-Thread gab drei Frames lang kein Bild aus.** Die Emulation wartete 312 ms auf ihn. Der Render-Thread selbst meldete dabei kaum Arbeit. Er war also außerhalb seiner Messpunkte blockiert, in der Fensternachrichtenschleife. Alle GPU-Pipelines entstehen schon beim Start, Shader-Kompilieren scheidet damit aus. Der Hänger trat in keinem anderen Lauf auf, auch nicht in fünf eigenen Fensterläufen. Am wahrscheinlichsten ist ein Verschieben oder Anklicken des Fensters: Windows hält die Nachrichtenschleife an, solange die Titelleiste gezogen wird. Die Diagnose markiert deshalb jetzt auch Verschieben und Fokuswechsel als Fensterereignis (Commit `5eabbe0`).
+
+Absicherung: Der Memory-Card-Test besteht unter Windows und Linux, unter Windows auch 30-mal hintereinander. WWR bleibt bei 7 500 Frames und 11 000 Frames mit 55 Bildern zyklen- und bildgleich. Die Tests stehen unverändert bei 8/10 unter Windows und 9/10 unter Linux, Linux headless bleibt bei 7 390 676 414 Zyklen.
+
 ## Offene Punkte
 
-- Je Lauf gab es einen einzelnen Hänger von 250–320 ms an einer Ladestelle, mit kurzem Tonaussetzer. Im Spiel fiel er nicht auf, ist aber noch nicht untersucht.
+- Ein Spieltest mit Speichern bestätigt die Hintergrund-Speicherung in der Praxis.
 
 - Nur ein Teil des Spiels ist getestet: Menüs, die erste Zwischensequenz und Fahren in der Stadt. Missionen, Zwischensequenzen mit Video, Speichern/Laden und Optionsmenüs sind noch nicht geprüft.
 - Die GPU läuft mit etwa 84 % ohne viel Reserve. Szenen mit mehr Verkehr oder Effekten könnten unter 50 fps fallen.
