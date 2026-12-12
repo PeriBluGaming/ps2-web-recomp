@@ -127,7 +127,30 @@ Messung im Fenster (3000 Frames Stadtfahrt mit zufälliger Eingabe, RTX 2060 SUP
 
 Absicherung: WWR (55 Bilder, 54 087 275 172 Zyklen; 7500 Frames mit 36 883 590 286 Zyklen) und Driver (60 Bilder) sind bit-identisch zu vorher. Die übrigen Tests sind unverändert: ctest unter Windows 8/10 (bekannte Fehlschläge gt3_state und gt3_core), Linux 9/10 mit 7 390 676 414 Zyklen, Memory-Card-Test 30/30.
 
+## Krisseln im Spieltest bei 2× (12.12.2026)
+
+Im Spieltest wurde das Bild nach einer Weile „krisselig“: Auf Auto, Figur und Boden lagen viele helle Einzelpunkte. Zwei Dinge wurden gefunden.
+
+**Mipmaps fehlten (behoben, Commit `8ae66cc`).** Driver nutzt Mipmaps auf breiter Front: bis zu drei Zusatzstufen mit Filterung zwischen den Stufen. Der GPU-Renderer tastete bisher immer die volle Textur ab, verkleinert dargestellte Texturen flimmerten daher. Jetzt wählt er die Stufe pro Pixel wie die PS2 (LOD = log2(1/Q)·2^L + K). Entfernte Texturen sind dadurch ruhiger. Absicherung: WWR bleibt bit-identisch, alle Zyklen sind unverändert. Bei Driver ändern sich 34 von 60 Testbildern; entfernte Texturen sind dort weicher, Bildfehler gibt es nicht.
+
+**Punkte im Licht von Laternen und Scheinwerfern (offen).** Die Punkte selbst entstehen anders:
+- Nachts baut Driver für Lichtkegel eine Maske. Es zeichnet den Kegel mit Tiefentest gegen die Szene, zeichnet ihn weich, zieht einen Schwellwert ab und überträgt das Ergebnis per Alpha-Bit in den Bildpuffer.
+- Danach hellt das Spiel nur dort auf, wo das Bit gesetzt ist (Destination-Alpha-Test).
+- Am Auto bleibt die Maske an einzelnen Pixeln offen, dort scheint das Licht punktförmig durch.
+
+Deshalb tritt es erst „nach einer Weile“ auf, nämlich bei Dämmerung und Nacht. Es zeigt sich auch bei 1× und genauso im Software-Renderer.
+
+Ausgeschlossen wurden:
+- veraltete Teilpixel im Grafikspeicher,
+- der VU-Code,
+- die bilineare Filterung,
+- die Genauigkeit der Tiefenberechnung: Der Software-Renderer rechnet in doppelter Genauigkeit und zeigt dasselbe.
+
+Das GS-Dithering, das Driver dabei gezielt einschaltet, löst es ebenfalls nicht. Ohne Vergleich mit echter Hardware bleibt offen, ob die PS2 hier anders rechnet.
+
 ## Offene Punkte
+
+- Punkte im Licht von Laternen und Scheinwerfern bei Nacht (siehe oben). Weder Ursache noch Behebung sind geklärt.
 
 - Beim Laden wartet die Emulation gelegentlich 50–90 ms auf die Bildausgabe des Render-Threads (zuletzt 65 ms, gut eine Sekunde vor Ende eines Laufs). Das ist nicht störend, aber noch nicht untersucht.
 
