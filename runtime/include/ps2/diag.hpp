@@ -102,7 +102,7 @@ void start();
 void stop();
 // Once per emulated frame, on the emulation thread. audio_queued_ms: the host's audio queue.
 void frame(double audio_queued_ms, bool paused);
-// A labelled moment: user (manual mark), resize, fullscreen, pause, resume, menu.
+// A labelled moment: user (manual mark), resize, fullscreen, move, focus, pause, resume, menu.
 void mark(const char *label);
 // Names the calling thread for the per-thread CPU times.
 void register_thread(const char *name);

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -202,7 +203,8 @@ void finish_event(const Event &e) {
         if (r.d[disc_reads]) loading = true;
         if (r.paused || r.pause_gap) paused = true;
         if (!r.mark.empty()) {
-            if (r.mark.find("resize") != std::string::npos || r.mark.find("fullscreen") != std::string::npos) window = true;
+            for (const char *w : {"resize", "fullscreen", "move", "focus"})
+                if (r.mark.find(w) != std::string::npos) window = true;
             if (r.mark.find("user") != std::string::npos) user = true;
             if (marks.size() < 200) marks += (marks.empty() ? "" : "|") + r.mark;
         }
@@ -385,7 +387,7 @@ static void write_summary() {
     if (counts.empty()) std::fprintf(f, "  none\n");
     for (const auto &c : counts) std::fprintf(f, "  %-36s %d\n", c.first.c_str(), c.second);
     std::fprintf(f, "\nstall: a frame over %.0f ms; slow: the last %d frames below %.0f fps; underrun: the sound device got silence.\n"
-                    "Context: startup (first %.0f s), pause, window (resize or fullscreen), loading (disc reads nearby), gameplay;\n"
+                    "Context: startup (first %.0f s), pause, window (resize, fullscreen, move or focus), loading (disc reads nearby), gameplay;\n"
                     "+user_mark: F9 was pressed nearby.\n",
                  kStallMs, kRollingFrames, kSlow * frame_rate(), kStartupMs / 1000.0);
     std::fclose(f);

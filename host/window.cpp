@@ -308,6 +308,10 @@ void poll() {
             SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
             SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
         }
+        // diagnostics: moving the window or switching to another one can hold up the window's message
+        // loop, and with it the presenting of frames
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_MOVED) ps2::diag::mark("move");
+        if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) ps2::diag::mark("focus");
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && !(SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN)) {
             g_windowed_w = e.window.data1;
             g_windowed_h = e.window.data2;
