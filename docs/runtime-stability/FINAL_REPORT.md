@@ -1,6 +1,6 @@
 # M3.1 – Abschlussbericht „Runtime Performance & Audio Stability“
 
-Stand: 2026-12-11 · Branch `fix/runtime-performance-audio` (lokal, nicht gepusht) · Referenzspiel: Wild Wild Racing (USA)
+Stand: 2026-12-12 · Branch `fix/runtime-performance-audio` (lokal, nicht gepusht) · Referenzspiel: Wild Wild Racing (USA)
 
 ---
 
@@ -14,6 +14,7 @@ Beide Probleme aus dem Spieltest nach M3 sind auf ihre Ursachen zurückgeführt 
   - Das Problem bestand schon im Original-Windows-Port. Es hängt weder an der UI noch am Grafik-Backend.
 - **P1 (schlechter Ton im Rennen):** direkte Folge von P2. Der Soundchip erzeugt Samples im Takt der emulierten Zeit. Lief die Emulation mit 0,76× Echtzeit, fehlten 23 % der Samples, und das Gerät spielte Stille. Mit P2 verschwindet P1.
 - **Mikroruckeln:** Das Frame-Pacing gab Frames paarweise frei. Es läuft jetzt nach einer gleichmäßigen Uhr, die die Audio-Queue nur nachregelt (F3).
+- **Nachtrag aus dem persönlichen Test (2026-12-12):** Das Rennen lief ruckelfrei (60,1 fps, 1,002× Echtzeit), und die Musik klang gut. Motor- und Crash-Geräusche fehlten aber. Ursache war ein älterer SPU2-Fehler (H13): Nach dem Ende der Menümusik überschrieb deren Datenstrom den ganzen Soundspeicher samt Effektbank. Behoben mit F5; eine Hörprobe steht noch aus.
 
 Ergebnis im Rennen, Vulkan und DX12:
 
@@ -23,7 +24,7 @@ Ergebnis im Rennen, Vulkan und DX12:
 - keine Unterläufe mehr;
 - GPU-Last etwa 40 % statt 100 %.
 
-Alle Korrekturen sind allgemein. Keine ist auf Wild Wild Racing zugeschnitten, keine verändert die Emulationssemantik, und headless sind alle Bilder bitgleich. Kein Puffer wurde vergrößert, keine Synchronisation entfernt, nichts übersprungen oder verworfen.
+Alle Korrekturen sind allgemein, und keine ist auf Wild Wild Racing zugeschnitten. F1–F4 verändern die Emulationssemantik nicht, und headless sind alle Bilder bitgleich. F5 bildet ein Verhalten der SPU2 genauer nach und ändert deshalb die Zykluszahlen leicht. Kein Puffer wurde vergrößert, keine Synchronisation entfernt, nichts übersprungen oder verworfen.
 
 **Offen:** In einem Teil der Langläufe traten vereinzelt Render-Hänger von 50 ms bis 5 s auf. Sie lassen sich mit identischem Build und identischer Eingabe nicht reproduzieren und häufen sich zu bestimmten Uhrzeiten. Abschnitt 6 beschreibt den Stand.
 
@@ -38,6 +39,7 @@ Alle Korrekturen sind allgemein. Keine ist auf Wild Wild Racing zugeschnitten, k
 | H12 | Vordekodierung jeder Textur großer Batches, auch bei einmaligem Lesen | ~2000 Decode-Dispatches in jedem zweiten Frame; DX12 knapp über Budget | nach F4 2038 → ≈ 70 Pässe, DX12 ohne Stalls |
 | H2 | Pacing direkt an der stufenweise fallenden Audio-Queue | Frames paarweise, P99 35,7 ms | nach F3 P99 23,4 ms |
 | P1 | SPU2 erzeugt 48 000 Samples pro *emulierter* Sekunde | bei 0,76× Echtzeit 23 % Stille | Unterläufe enden mit P2; A/B ohne Audio-Gerät zeigt dieselben Einbrüche |
+| H13 | Block-DMA zur SPU2 lief auch bei Transfermodus „Stop“ und meldete sofort Ende | Musikstrom überschreibt den ganzen SPU-RAM, Effekt-Stimmen geben Vollausschlag aus, Ausgabe zu 90–99 % geclippt, Effekte unhörbar | SPU-RAM enthält an den Startadressen der Effekte PCM; nach F5 kein Gleichanteil, 0,1–2,5 % Clipping |
 
 Ausgeschlossen wurden UI und Host-Lebenszyklus, Grafik-Backend, Disc-Zugriffe, Emulationslast, Interpreter und VU-Last. Die Einzelheiten stehen in `ROOT_CAUSE_ANALYSIS.md`.
 
@@ -51,6 +53,7 @@ Ausgeschlossen wurden UI und Host-Lebenszyklus, Grafik-Backend, Disc-Zugriffe, E
 | F2 | Kein Batch-Abbruch, wenn eine Textur nur das obere Byte eines PSMCT24-Framebuffers liest (das der Shader dort nie schreibt) | `runtime/src/gs/gpu/gpu.cpp` |
 | F3 | Frame-Pacing nach gleichmäßiger Uhr; Audio-Queue regelt höchstens ± 5 % nach | `host/window.cpp` |
 | F4 | Vordekodierung nur, wenn die gelesene Fläche mindestens die Texelzahl erreicht | `runtime/src/gs/gpu/gpu.cpp` |
+| F5 | SPU2: Block-DMA wartet, solange `ATTR` den Transfermodus „Stop“ zeigt; Savestate-Version 9 | `runtime/src/iop/spu2.cpp`, `runtime/src/system.cpp` |
 
 Dazu kommen die optionale Diagnose (`PS2_DIAGNOSTICS`, Standard aus), Startskripte für die Diagnose, der Test-Hook `PS2_MENU_TEST_PRESSES` und eine Korrektur der Build-Anleitung. Einzelheiten stehen in `FIXES.md`.
 
@@ -132,6 +135,7 @@ Neben `ps2run.exe` liegt danach `start-diagnostics.bat`.
 1. `start-diagnostics.bat` starten. Das Hauptmenü öffnet sich, und das Spiel wird wie gewohnt gestartet.
 2. Möglichst am lokalen Bildschirm spielen, nicht über Remote Desktop. Mehrere Rennen auf verschiedenen Strecken fahren, einmal pausieren und fortsetzen, einmal F11 drücken, nach einem Rennen ins Menü zurückkehren.
 3. Bei jedem gefühlten Ruckler oder Tonaussetzer sofort **F9** drücken.
+   Nach F5 bitte besonders auf Motor-, Crash- und Bremsgeräusche im Rennen achten und auf die Menümusik nach einem Rennen.
 4. Das Spiel normal beenden, damit `summary.txt` geschrieben wird.
 5. Wer vergleichen möchte, spielt eine kurze Runde mit dem normalen Build ohne Diagnose. Der Eindruck sollte gleich sein.
 
@@ -166,7 +170,9 @@ Branch `fix/runtime-performance-audio`, abgezweigt vom M3-Stand `9529791`:
 | `1b8c09e` | F3: gleichmäßige Uhr für das Frame-Pacing |
 | `e103172` | Build-Anleitung: `CMAKE_RC_COMPILER` |
 | `456eb75` | Diagnose: Markierung langsamer Render-Schritte (`diag::SlowStep`) |
-| (dieser Commit) | Dokumentation `docs/runtime-stability/` |
+| `33ca7cf` | Dokumentation `docs/runtime-stability/` |
+| `8ac4c72` | F5: SPU2-Block-DMA bei Transfermodus „Stop“ |
+| (dieser Commit) | Dokumentation F5 und persönlicher Test |
 
 Nichts wurde gepusht, kein Pull Request erstellt. Das Backup von `feature/recomp-ui-integration` ist vorbereitet, aber nicht gepusht.
 

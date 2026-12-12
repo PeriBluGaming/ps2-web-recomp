@@ -1,8 +1,8 @@
 # M3.1 – Korrekturen
 
-Stand: 2026-12-11 · Branch `fix/runtime-performance-audio` · Referenzspiel: Wild Wild Racing (USA)
+Stand: 2026-12-12 · Branch `fix/runtime-performance-audio` · Referenzspiel: Wild Wild Racing (USA)
 
-Dieses Dokument beschreibt die vier Korrekturen, die aus der Ursachenanalyse (`ROOT_CAUSE_ANALYSIS.md`) folgen. Jede Korrektur behebt eine nachgewiesene Ursache. Keine verändert die Emulationssemantik, und keine ist auf Wild Wild Racing zugeschnitten. Messwerte vorher und nachher stehen in `PERFORMANCE.md` und `TEST_RESULTS.md`.
+Dieses Dokument beschreibt die fünf Korrekturen, die aus der Ursachenanalyse (`ROOT_CAUSE_ANALYSIS.md`) und dem persönlichen Test folgen. Jede Korrektur behebt eine nachgewiesene Ursache, und keine ist auf Wild Wild Racing zugeschnitten. F1–F4 verändern die Emulationssemantik nicht. F5 bildet ein Hardwareverhalten der SPU2 genauer nach. Messwerte vorher und nachher stehen in `PERFORMANCE.md` und `TEST_RESULTS.md`.
 
 | Nr. | Korrektur | Datei | Ursache | Plattformen |
 |---|---|---|---|---|
@@ -10,6 +10,7 @@ Dieses Dokument beschreibt die vier Korrekturen, die aus der Ursachenanalyse (`R
 | F2 | Kein Batch-Abbruch, wenn eine Zeichnung nur das unbenutzte obere Byte eines 24-Bit-Framebuffers liest | `runtime/src/gs/gpu/gpu.cpp` | H11: hunderte Mini-Dispatches pro Frame, GPU durch Dispatch-Latenz ausgelastet | alle (Native und Web) |
 | F3 | Frame-Pacing über eine gleichmäßige Uhr, die die Audio-Queue nur nachregelt | `host/window.cpp` | H2: Frames paarweise, weil das Audio-Gerät in groben Blöcken liest | alle mit SDL2-Fenster |
 | F4 | Texturen eines Batches nur vordekodieren, wenn sie mindestens so oft gelesen werden, wie sie Texel haben | `runtime/src/gs/gpu/gpu.cpp` | H12: nach F2 ein Decode-Dispatch pro Textur, ~2000 pro schwerem Frame | alle (Native und Web) |
+| F5 | SPU2: Block-DMA wartet, solange der Transfermodus in ATTR auf „Stop“ steht | `runtime/src/iop/spu2.cpp`, `runtime/src/system.cpp` | H13: Musikstrom überschrieb den ganzen SPU-RAM, Soundeffekte im Rennen unhörbar (nach dem persönlichen Test gefunden) | alle (Native und Web) |
 
 ---
 
@@ -111,6 +112,42 @@ Beide Lesewege liefern dasselbe Ergebnis: Die Dekodierung liest den Speicherstan
 - Fenster, Rennen DX12: 59,8 → 60,0 fps, Stalls 2–3 → 0, Unterläufe → 0, P99 27,2 → 23,0 ms, Render-Thread 48 → 28 % beschäftigt, GPU 64 % / 74 W → 39 % / 51 W.
 - Fenster, Rennen Vulkan: weiterhin 60,0 fps ohne Stalls; Render-Thread 42 → 26 % beschäftigt, GPU 42 % / 54 W.
 - Das Pass-für-Pass-Profil (`PS2_GPU_PROFILE`) zeigte für Vulkan zunächst eine höhere Summe der Pass-Zeiten. Es misst jeden Dispatch in einem eigenen Pass und erfasst die Lücken zwischen tausenden Dispatches nicht. Maßgeblich ist die Fenstermessung.
+
+---
+
+## F5 – SPU2-DMA bei Transfermodus „Stop“
+
+### Anlass
+
+Im persönlichen Test nach F1–F4 lief das Rennen ruckelfrei, und die Musik klang gut. Motor- und Crash-Geräusche waren aber nicht zu hören. Der Fehler bestand schon vor M3.1: Der Stand vor allen Korrekturen erzeugt im Rennen dieselben Pegel mit derselben Zykluszahl.
+
+### Problem
+
+Im Menü spielt Wild Wild Racing seine Musik als PCM-Strom über AutoDMA (ADMA) in den Eingang von Core 0. Zum Rennstart schaltet das Spiel ADMA ab und setzt in `ATTR` den Transfermodus (Bits 4–5) auf 0 („Stop“). Die DMA-Routine des Musikstroms startet Kanal 4 aber noch weiter.
+
+Die Emulation schrieb jede solche Übertragung als gewöhnliche Block-DMA ab `TSA` in den SPU-RAM und meldete sie nach wenigen hundert Zyklen als fertig. Die Fertigmeldung löste sofort die nächste Übertragung aus. So liefen rund 3700 Übertragungen zu je 6 KB in wenigen Millisekunden emulierter Zeit, und der Musikstrom überschrieb den gesamten SPU-RAM (2 MB) einschließlich der eben geladenen Effektbank.
+
+Die Effekt-Stimmen dekodierten danach PCM-Daten als ADPCM. Dabei entstanden gesättigte, fast konstante Werte. Ihre Summe übersteuerte Core 0 dauerhaft:
+
+- Ausgabe im Rennen zu 90–99 % geclippt;
+- Gleichanteil −9 000 bis −31 000;
+- die Effekte gingen darin unter, die Musik auf Core 1 blieb hörbar.
+
+### Korrektur
+
+Eine Block-DMA (also ohne ADMA), die startet, während der Transfermodus „Stop“ ist, wird nicht ausgeführt, sondern gehalten.
+
+- Sie läuft, sobald `ATTR` den passenden DMA-Modus erhält (2 für Schreiben, 3 für Lesen).
+- Sie entfällt, wenn der Kanal gestoppt oder neu gestartet wird.
+
+Das entspricht der Hardware, die Daten nur in einem DMA-Modus anfordert. Ein gehaltener Transfer meldet kein Ende, deshalb hält der Strom nach einer Übertragung an. Der gehaltene Transfer ist Teil des Savestates (Version 9; ältere Stände laden weiter).
+
+### Nachweis
+
+- **Rennen, 9000 Frames headless:** Die Ausgabe hat keinen Gleichanteil mehr (−335 bis +65) und ist zu 0,1–2,5 % geclippt statt zu 90–99 %. Der RMS-Wert der Stimmen fällt von etwa 55 000 auf etwa 11 000.
+- **Ablauf:** Bei jedem Musikstopp wird genau eine Übertragung gehalten. Keine wurde später mit alten Daten ausgeführt. Der nächste Musikstart ersetzt sie.
+- **20 000 Frames:** ohne Hänger.
+- **Zykluszahlen:** Sie ändern sich leicht, weil die Flut von DMA-Interrupts entfällt (siehe `TEST_RESULTS.md`).
 
 ---
 

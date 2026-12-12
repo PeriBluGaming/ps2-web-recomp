@@ -1,6 +1,6 @@
 # M3.1 – Testergebnisse
 
-Stand: 2026-12-11 · Branch `fix/runtime-performance-audio` · Referenzspiel: Wild Wild Racing (USA)
+Stand: 2026-12-12 · Branch `fix/runtime-performance-audio` · Referenzspiel: Wild Wild Racing (USA)
 
 Alle Fensterläufe nutzen das Szenario aus `BASELINE.md`, Abschnitt 3: automatische Eingabe bis ins aktive Rennen, ab Frame 5000 Gas mit Lenkimpulsen. Gemessen wurde mit dem Diagnose-Build des Endstands (F1–F4). Rennwerte gelten ab Frame 5000.
 
@@ -133,6 +133,20 @@ Beim Laden der Strecke (vor dem Rennen) brauchte die Emulation im DX12-Lauf einm
 | Linux, Diagnose-Build | übersetzt; `start-diagnostics.sh` wird kopiert |
 | Determinismus Linux, 1500 Frames | 7 390 676 414 Zyklen ohne und mit UI, identisch mit M3 |
 | Guard-Prüfung aller neuen Commits | keine Funde (keine Spieldaten, keine ELF, keine Images, kein generierter Code, keine privaten Pfade) |
+
+### 6.1 Nach F5 (SPU2-DMA, 2026-12-12)
+
+| Prüfung | Ergebnis |
+|---|---|
+| Windows, alle drei Builds (ohne UI, mit UI, Diagnose) | bauen ohne Warnungen |
+| `ctest` Windows (UI-Build) | 8 von 10; nur `gt3_state` und `gt3_core` (bekannt) |
+| Determinismus Windows, 7500 Frames headless | dreimal 36 883 590 286 Zyklen (zweimal ohne UI, einmal mit UI). Vorher 36 883 589 663; die Differenz von 623 Zyklen entsteht beim Ende der Menümusik, wo jetzt die DMA-Flut entfällt |
+| Rennen, 9000 Frames headless | 44 256 422 005 statt 44 256 450 225 Zyklen; Ausgabe ohne Gleichanteil, 0,1–2,5 % statt 90–99 % geclippt (Messung pro 10 s mit `PS2_DUMP_AUDIO`) |
+| Rennen, 20 000 Frames headless | läuft durch; bei jedem der drei Musikstopps genau eine gehaltene Übertragung, keine später mit alten Daten ausgeführt |
+| Linux (WSL), Builds ohne/mit UI und Diagnose-Build | Exit 0 |
+| `ctest` Linux | 9 von 10; nur `gt3_state` (bekannt) |
+| Determinismus Linux, 1500 Frames | 7 390 676 414 Zyklen ohne und mit UI, unverändert (die Menümusik endet erst später) |
+| Hörprobe Soundeffekte | steht aus (persönlicher Test) |
 
 ## 7. Nicht getestet
 
