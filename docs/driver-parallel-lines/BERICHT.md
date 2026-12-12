@@ -60,9 +60,21 @@ Die Diagnose rechnete fest mit 60 Hz. Ein PAL-Spiel mit vollen 50 fps erschien d
 | ctest Linux | 9/10, nur das bekannte `gt3_state` |
 | Linux headless 1 500 Frames (beide Builds) | 7 390 676 414 Zyklen, unverändert |
 
+## Persönlicher Spieltest (12.12.2026)
+
+Gespielt wurde im Fenster mit Tastatur und Diagnosebuild, in zwei Läufen. Urteil: „Läuft super gut, keine Ruckler, Sound klingt super.“
+
+| Lauf | Frames | Geschwindigkeit | Ereignisse |
+|---|---|---|---|
+| 1 | 5 309 (106 s) | 49,93 fps = 0,999× | Unterlauf beim Start; ein Hänger von 315 ms beim Laden mit kurzem Tonaussetzer; 78 ms beim Ändern der Fenstergröße |
+| 2 | 4 642 (93 s) | 49,96 fps = 0,999× | Unterlauf beim Start; ein Hänger von 255 ms beim Laden mit kurzem Tonaussetzer |
+
+Lenkung: Driver lenkt nur mit dem linken Analogstick, nicht mit dem Steuerkreuz. Das gilt auch beim Fahren mit gedrücktem Gas, gemessen ab einem Savestate. Das Pad liefert die Daten des Steuerkreuzes korrekt, auch im druckempfindlichen Modus. Auf der Tastatur lenkt man deshalb mit J/L, die Pfeiltasten sind das Steuerkreuz. Nach diesem Hinweis lief der Test ohne Probleme.
+
 ## Offene Punkte
+
+- Je Lauf gab es einen einzelnen Hänger von 250–320 ms an einer Ladestelle, mit kurzem Tonaussetzer. Im Spiel fiel er nicht auf, ist aber noch nicht untersucht.
 
 - Nur ein Teil des Spiels ist getestet: Menüs, die erste Zwischensequenz und Fahren in der Stadt. Missionen, Zwischensequenzen mit Video, Speichern/Laden und Optionsmenüs sind noch nicht geprüft.
 - Die GPU läuft mit etwa 84 % ohne viel Reserve. Szenen mit mehr Verkehr oder Effekten könnten unter 50 fps fallen.
 - Beim Explore-Lauf meldet das Spiel ein einmaliges `cfc2 28` auf VU0 (bisher ohne sichtbare Folgen).
-- Ein persönlicher Spieltest steht noch aus.
