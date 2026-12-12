@@ -105,7 +105,7 @@ Die Daten bleiben lokal. Nichts wird hochgeladen.
 | `events.csv` | ein Datensatz pro Ereignis (`stall`, `slow`, `underrun`) mit Kontext und vorherrschender Wartezeit |
 | `event_NNNN_typ.csv` | die 300 Frames vor und nach dem Ereignis |
 
-Die Spalte `marks` enthält neben F9 (`user`), Pause und Fenstereignissen auch Namen langsamer Render-Schritte. Jeder Render-Befehl (`slow_present`, `slow_gif` und weitere), die GPU-Übergabe (`slow_flush`, `slow_upload`, `slow_submit`) sowie Acquire und Present an der Surface (`slow_acquire`, `slow_surface_present`) markieren den Frame, wenn sie länger als 30 ms dauern. Die Schwelle ist mit `PS2_DIAG_SLOW_MS=<ms>` einstellbar.
+Die Spalte `marks` enthält neben F9 (`user`), Pause und Fenstereignissen auch Namen langsamer Render-Schritte. Jeder Render-Befehl (`slow_present`, `slow_gif` und weitere), die GPU-Übergabe (`slow_flush`, `slow_upload`, `slow_submit`) Acquire und Present an der Surface (`slow_acquire`, `slow_surface_present`) sowie die Teile eines Present-Befehls (`slow_present_host` für die Statistik des Hosts, `slow_present_gs` für die Ausgabe und darin `slow_present_rest` für alles nach dem Flush) markieren den Frame, wenn sie länger als 30 ms dauern. Die Schwelle ist mit `PS2_DIAG_SLOW_MS=<ms>` einstellbar.
 
 ### 4.4 Overhead
 

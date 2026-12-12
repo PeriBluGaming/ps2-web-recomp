@@ -2024,6 +2024,7 @@ bool present(const DisplaySource &src) {
         PS2_DIAG_SLOW_STEP(step, "slow_flush");
         flush_all();
     }
+    PS2_DIAG_SLOW_STEP(rest_step, "slow_present_rest");
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;

@@ -683,9 +683,15 @@ Rendered render_pending(bool surface, const std::function<void(const std::uint32
                         const std::function<void()> &before_present, double budget_ms) {
     static std::vector<std::uint32_t> frame;
     return gs::render_pending([&](const gs::DisplayRegs &regs) {
-        if (before_present) before_present();
+        {
+            PS2_DIAG_SLOW_STEP(host_step, "slow_present_host");
+            if (before_present) before_present();
+        }
         if (surface) {
-            gs::present(regs);
+            {
+                PS2_DIAG_SLOW_STEP(gs_step, "slow_present_gs");
+                gs::present(regs);
+            }
             if (!copy) return;
         }
         std::uint32_t width = 0, height = 0;
