@@ -348,16 +348,22 @@ fn copy_write(@builtin(global_invocation_id) gid: vec3<u32>) {
     write_sample(prm(2u), prm(0u), prm(1u), (prm(3u) + x) & 0x7FFu, (prm(4u) + y) & 0x7FFu, k, scratch[(sy * w + sx) * n + k]);
 }
 
+// One thread per CLUT entry, two workgroups for the 512 entries. A load copies the previous slot and
+// replaces some entries; since every entry only ever depends on itself, each thread carries its entry
+// through all loads of the dispatch and writes it to every slot, without barriers or copies.
 @compute @workgroup_size(256)
-fn load_clut(@builtin(local_invocation_index) k: u32) {
+fn load_clut(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let e = wid.x * 256u + li;
     let count = prm(1u);
+    var have = 0xFFFFFFFFu;
+    var v = 0u;
     for (var n = 0u; n < count; n = n + 1u) {
         let r = prm(0u) + n * 12u;
-        let src = data[r] * CLUT_ENTRIES;
-        let dst = data[r + 1u] * CLUT_ENTRIES;
-        clut[dst + k] = clut[src + k];
-        clut[dst + k + 256u] = clut[src + k + 256u];
-        storageBarrier();
+        let src = data[r];
+        let dst = data[r + 1u];
+        if (src != have) {
+            v = clut[src * CLUT_ENTRIES + e];
+        }
         let cbp = data[r + 2u];
         let cpsm = data[r + 3u];
         let csm = data[r + 4u];
@@ -367,23 +373,25 @@ fn load_clut(@builtin(local_invocation_index) k: u32) {
         if (eight) {
             entries = 256u;
         }
-        if (k < entries) {
-            if (csm != 0u) {
-                clut[dst + ((csa * 16u + k) & 511u)] = read_pixel(cpsm, cbp, data[r + 7u], data[r + 8u] * 16u + k, data[r + 9u]);
+        if (csm != 0u) {
+            let k = (e - csa * 16u) & 511u;
+            if (k < entries) {
+                v = read_pixel(cpsm, cbp, data[r + 7u], data[r + 8u] * 16u + k, data[r + 9u]);
+            }
+        } else if (e < 256u) {
+            if (eight) {
+                let k = e;
+                let j = (k & ~0x18u) | ((k & 0x08u) << 1u) | ((k & 0x10u) >> 1u);
+                v = read_pixel(cpsm, cbp, 1u, j & 15u, j >> 4u);
             } else {
-                var x = k & 7u;
-                var y = k >> 3u;
-                var slot = ((csa & 15u) * 16u + k) & 255u;
-                if (eight) {
-                    let j = (k & ~0x18u) | ((k & 0x08u) << 1u) | ((k & 0x10u) >> 1u);
-                    x = j & 15u;
-                    y = j >> 4u;
-                    slot = k;
+                let k = (e - (csa & 15u) * 16u) & 255u;
+                if (k < 16u) {
+                    v = read_pixel(cpsm, cbp, 1u, k & 7u, k >> 3u);
                 }
-                clut[dst + slot] = read_pixel(cpsm, cbp, 1u, x, y);
             }
         }
-        storageBarrier();
+        clut[dst * CLUT_ENTRIES + e] = v;
+        have = dst;
     }
 }
 
