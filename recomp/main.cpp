@@ -41,6 +41,19 @@ Entries read_entries(const std::string &path) {
     return entries;
 }
 
+// hex addresses, one per token; # starts a comment
+std::vector<std::uint32_t> read_addresses(const std::string &path) {
+    std::vector<std::uint32_t> addresses;
+    if (path.empty()) return addresses;
+    std::ifstream file(path);
+    std::string token;
+    while (file >> token) {
+        if (token[0] == '#') { std::getline(file, token); continue; }
+        addresses.push_back(static_cast<std::uint32_t>(std::stoul(token, nullptr, 16)));
+    }
+    return addresses;
+}
+
 std::set<std::uint32_t> dynamic_sites(const Links &links) {
     std::set<std::uint32_t> sites;
     for (const auto &[at, link] : links)
@@ -230,7 +243,7 @@ std::vector<TemplateFile> read_templates(const std::string &dir) {
 }
 
 int usage() {
-    std::fprintf(stderr, "usage: eerecomp <elf> [--entries file] [--modules dir] [--overlays dir] [--templates dir] [--program elf]... [--probes file] [--out dir] [--stats]\n");
+    std::fprintf(stderr, "usage: eerecomp <elf> [--entries file] [--modules dir] [--overlays dir] [--templates dir] [--program elf]... [--probes file] [--dynamic file] [--out dir] [--stats]\n");
     return 2;
 }
 
@@ -238,7 +251,7 @@ int usage() {
 
 int main(int argc, char **argv) {
     if (argc < 2) return usage();
-    std::string elf_path = argv[1], entries_path, out, probes_path, modules_dir, overlays_dir, templates_dir;
+    std::string elf_path = argv[1], entries_path, out, probes_path, modules_dir, overlays_dir, templates_dir, dynamic_path;
     std::vector<std::string> program_paths;
     bool stats = false;
     for (int i = 2; i < argc; ++i) {
@@ -247,6 +260,7 @@ int main(int argc, char **argv) {
         else if (arg == "--stats") stats = true;
         else if (arg == "--out" && i + 1 < argc) out = argv[++i];
         else if (arg == "--probes" && i + 1 < argc) probes_path = argv[++i];
+        else if (arg == "--dynamic" && i + 1 < argc) dynamic_path = argv[++i];
         else if (arg == "--modules" && i + 1 < argc) modules_dir = argv[++i];
         else if (arg == "--overlays" && i + 1 < argc) overlays_dir = argv[++i];
         else if (arg == "--templates" && i + 1 < argc) templates_dir = argv[++i];
@@ -261,7 +275,11 @@ int main(int argc, char **argv) {
         for (const Snr2Module &m : modules)
             for (const std::uint32_t seed : m.host_seeds)
                 if (image.executable(seed)) entries.main.push_back(seed);
-        const Links imports = snr2_imports(image);
+        Links imports = snr2_imports(image);
+        // jumps and calls the game rewrites in its own code while it runs (found by the exploring
+        // runs): they take their target from memory, like calls into a module
+        for (const std::uint32_t at : read_addresses(dynamic_path))
+            if (image.executable(at)) imports[at] = {Fix::Jump, true, 0};
         Program program = analyse(image, entries.main, dynamic_sites(imports));
         std::map<Op, std::size_t> histogram;
         for (std::uint32_t pc = program.base; pc < program.end; pc += 4)

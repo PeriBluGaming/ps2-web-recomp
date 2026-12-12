@@ -178,8 +178,10 @@ def fetch_wgpu():
 
 def setup_tools(tools):
     fetch_wgpu()
-    if os.path.isfile(os.path.join(tools, 'eerecomp' + EXE)) and os.path.isfile(os.path.join(tools, 'vurecomp' + EXE)):
-        return
+    if os.path.isfile(os.path.join(tools, 'build.ninja')):
+        # an existing build of the recompiler follows the sources (a no-op when they are unchanged)
+        if run([find_ninja(), '-C', tools, 'eerecomp', 'vurecomp'], capture_output=True).returncode == 0:
+            return
     step('building the recompiler')
     configure = [find_cmake(), '-S', ROOT, '-B', tools, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *cmake_args()]
     if run(configure).returncode != 0 or run([find_ninja(), '-C', tools, 'eerecomp', 'vurecomp']).returncode != 0:
@@ -375,8 +377,11 @@ def main():
 
     entries = os.path.join(game, 'entries.txt')
 
+    dynamic = os.path.join(game, 'dynamic.txt')
+
     def translate():
-        result = run([eerecomp, elf, '--entries', entries, *modules, *overlays, *templates, *executables, '--out', generated],
+        rewritten = ['--dynamic', dynamic] if os.path.isfile(dynamic) else []
+        result = run([eerecomp, elf, '--entries', entries, *modules, *overlays, *templates, *executables, *rewritten, '--out', generated],
                      capture_output=True, text=True)
         if result.returncode != 0:
             sys.stderr.write(result.stdout + result.stderr)
@@ -385,6 +390,7 @@ def main():
 
     step('[3/6] machine code to C++')
     open(entries, 'a').close()
+    open(dynamic, 'a').close()
     translate()
 
     step('[4/6] exploring')
@@ -401,7 +407,7 @@ def main():
         runner = os.path.join(native, 'ps2run' + EXE)
         for round_number in range(1, args.rounds + 1):
             build_native(native, generated, game_flags)
-            for leftover in ('misses.txt', 'explore.ps2', 'explore_ram.bin'):
+            for leftover in ('misses.txt', 'code_patches.txt', 'explore.ps2', 'explore_ram.bin'):
                 path = os.path.join(game, leftover)
                 if os.path.exists(path):
                     os.remove(path)
@@ -410,6 +416,7 @@ def main():
             env = dict(os.environ, PS2_DUMP=os.path.join(game, 'explore_ram.bin'), PS2_GPU_LOW_POWER='1',
                        PS2_VU_RECORD=os.path.join(game, 'vu1'))
             command = [runner, elf, '--disc', iso, '--misses', os.path.join(game, 'misses.txt'),
+                       '--code-patches', os.path.join(game, 'code_patches.txt'),
                        '--memcard', os.path.join(game, 'explore.ps2'), *start, '--frames', str(args.frames),
                        *[a for p in presses for a in ('--press', p)], '--frames-dir', os.path.join(game, 'shots'), '--frame-every', '300']
             with open(os.path.join(game, 'explore.log'), 'w') as log:
@@ -428,9 +435,10 @@ def main():
                     helper('seed_windows.py', os.path.join(game, 'overlays'), entries)
             halted = re.search(r'^\[ee\] halted: (.*)$', log_text, re.M)
             added = add_new_entries(entries, os.path.join(game, 'misses.txt'))
-            print('round %d: %s, %d new entry points, %d new window images' % (
-                round_number, halted.group(1) if halted else 'ran to the end', added, captured), flush=True)
-            if not added and not captured:
+            rewritten = add_new_entries(dynamic, os.path.join(game, 'code_patches.txt'))
+            print('round %d: %s, %d new entry points, %d new window images, %d calls the game rewrites' % (
+                round_number, halted.group(1) if halted else 'ran to the end', added, captured, rewritten), flush=True)
+            if not added and not captured and not rewritten:
                 break
             translate()
         print('frames of the last run are in games/%s/shots, its log in games/%s/explore.log' % (name, name))

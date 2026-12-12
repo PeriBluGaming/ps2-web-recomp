@@ -28,7 +28,7 @@ namespace {
 
 int usage() {
     std::fprintf(stderr,
-                 "usage: ps2run <elf> [--arg text]... [--frames n] [--run n] [--ntsc] [--misses file]\n"
+                 "usage: ps2run <elf> [--arg text]... [--frames n] [--run n] [--ntsc] [--misses file] [--code-patches file]\n"
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n]\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
@@ -94,6 +94,7 @@ int main(int argc, char **argv) {
             ps2::g_options.rate_forced = true;
         }
         else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
+        else if (a == "--code-patches" && i + 1 < argc) ps2::g_options.code_patches_path = argv[++i];
         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
         else if (a == "--widescreen") ps2::g_options.widescreen = true;
         else if (a == "--patches" && i + 1 < argc) {

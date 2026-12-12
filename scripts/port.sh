@@ -68,6 +68,8 @@ export EMSDK="${EMSDK:-$ROOT/tools/emsdk}"
 setup=()
 [ "$web" = 1 ] || setup=(--native-only)
 if { [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; } || [ ! -x "$tools/eerecomp" ] || [ ! -x "$tools/vurecomp" ]; then "$here/setup.sh" "${setup[@]}"; fi
+# an existing build of the recompiler follows the sources (a no-op when they are unchanged)
+[ -f "$tools/build.ninja" ] && { ninja -C "$tools" eerecomp vurecomp > /dev/null || exit 1; }
 mkdir -p "$game/disc" "$game/vu1" "$game/shots" "$generated"
 
 echo "== [1/6] disc"
@@ -139,10 +141,29 @@ for other in $(python3 -I "$here/disc.py" list "$iso" | awk '{print $NF}' | grep
   echo "another executable it can start: $other"
 done
 
-translate() { "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${templates[@]}" "${executables[@]}" --out "$generated" | tail -1; }
+# dynamic.txt: calls and jumps the game rewrites in its own code, found by the exploring runs
+translate() { "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${templates[@]}" "${executables[@]}" --dynamic "$game/dynamic.txt" --out "$generated" | tail -1; }
+
+# adds the tokens of a run's list ($2) that a list ($1) lacks to it and prints how many
+add_new() {
+  python3 -I - "$1" "$2" <<'EOF'
+import os, sys
+entries, misses = sys.argv[1], sys.argv[2]
+def token(t):
+    name, _, at = t.rpartition(':')
+    return (name + ':' if name else '') + '%x' % int(at, 16)
+known = {token(t) for t in open(entries).read().split()}
+found = [token(t) for t in open(misses).read().split()] if os.path.exists(misses) else []
+new = sorted({t for t in found if t not in known})
+with open(entries, 'a') as out:
+    for t in new:
+        out.write(t + '\n')
+print(len(new))
+EOF
+}
 
 echo "== [3/6] machine code to C++"
-touch "$game/entries.txt"
+touch "$game/entries.txt" "$game/dynamic.txt"
 translate
 
 build_native() {
@@ -169,9 +190,9 @@ if [ "$explore" = 1 ]; then
   card="${state%.gz}"; card="${card%.state}.ps2"
   for ((round = 1; round <= rounds; round++)); do
     build_native
-    rm -f "$game/misses.txt" "$game/explore.ps2" "$game/explore_ram.bin"
+    rm -f "$game/misses.txt" "$game/code_patches.txt" "$game/explore.ps2" "$game/explore_ram.bin"
     if [ -n "$state" ] && [ -f "$card" ]; then cp "$card" "$game/explore.ps2"; fi
-    PS2_DUMP="$game/explore_ram.bin" PS2_GPU_LOW_POWER=1 PS2_VU_RECORD="$game/vu1" "$native/ps2run" "$elf" --disc "$iso" --misses "$game/misses.txt" --memcard "$game/explore.ps2" \
+    PS2_DUMP="$game/explore_ram.bin" PS2_GPU_LOW_POWER=1 PS2_VU_RECORD="$game/vu1" "$native/ps2run" "$elf" --disc "$iso" --misses "$game/misses.txt" --code-patches "$game/code_patches.txt" --memcard "$game/explore.ps2" \
       "${start[@]}" --frames "$frames" "${presses[@]}" --frames-dir "$game/shots" --frame-every 300 > "$game/explore.log" 2>&1 || true
     captured=0
     if [ ${#overlays[@]} -gt 0 ] && [ -f "$game/explore_ram.bin" ]; then
@@ -184,23 +205,10 @@ if [ "$explore" = 1 ]; then
       [ "$captured" -gt 0 ] && python3 -I "$here/seed_windows.py" "$game/overlays" "$game/entries.txt" > /dev/null
     fi
     reason=$(sed -n 's/^\[ee\] halted: //p' "$game/explore.log" | head -1)
-    added=$(python3 -I - "$game/entries.txt" "$game/misses.txt" <<'EOF'
-import os, sys
-entries, misses = sys.argv[1], sys.argv[2]
-def token(t):
-    name, _, at = t.rpartition(':')
-    return (name + ':' if name else '') + '%x' % int(at, 16)
-known = {token(t) for t in open(entries).read().split()}
-found = [token(t) for t in open(misses).read().split()] if os.path.exists(misses) else []
-new = sorted({t for t in found if t not in known})
-with open(entries, 'a') as out:
-    for t in new:
-        out.write(t + '\n')
-print(len(new))
-EOF
-)
-    echo "round $round: ${reason:-ran to the end}, $added new entry points, $captured new window images"
-    [ "$added" -gt 0 ] || [ "$captured" -gt 0 ] || break
+    added=$(add_new "$game/entries.txt" "$game/misses.txt")
+    rewritten=$(add_new "$game/dynamic.txt" "$game/code_patches.txt")
+    echo "round $round: ${reason:-ran to the end}, $added new entry points, $captured new window images, $rewritten calls the game rewrites"
+    [ "$added" -gt 0 ] || [ "$captured" -gt 0 ] || [ "$rewritten" -gt 0 ] || break
     translate
   done
   echo "frames of the last run are in games/$name/shots, its log in games/$name/explore.log"

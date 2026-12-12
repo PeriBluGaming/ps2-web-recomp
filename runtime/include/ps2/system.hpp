@@ -45,6 +45,9 @@ struct Options {
     bool rate_forced = false;
     std::uint64_t max_frames = 0;
     std::string misses_path;
+    // Exploring runs: where the calls and jumps the game rewrote in its own code are listed
+    // (eerecomp --dynamic), compared with the words loaded from its executable
+    std::string code_patches_path;
     std::string disc_path;
     bool trace_iop_modules = false;
     bool trace_iop_hle = false;
@@ -170,6 +173,10 @@ void start_vu_thread();
 void run_vu_thread();
 void flush_vu_thread();
 bool select_program(const std::string &name);
+// With code_patches_path set: keep the main program's code words as loaded, and at the end list
+// the jumps and calls among them that the game rewrote while it ran.
+void snapshot_code();
+void report_code_patches();
 // The executables this build translated by name (as register_program named them).
 std::vector<std::string> translated_programs();
 bool load_exec(Cpu &c, const std::string &path, const std::vector<std::string> &args);

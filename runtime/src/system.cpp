@@ -552,6 +552,7 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     }
     kernel::start_main_thread(entry, 0, static_cast<std::uint32_t>(guest_args.size()), write_args(guest_args));
     apply_patches(true);
+    snapshot_code();
     schedule(hw::kEventVblank, frame_cycles(), vblank);
 }
 
@@ -590,6 +591,7 @@ int run() {
         if (c.budget <= 0) refill(c);
         dispatch(c, 0, 0);
     }
+    report_code_patches();
     kernel::dump();
     iop::dump();
     sif::dump();

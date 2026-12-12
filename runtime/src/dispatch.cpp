@@ -556,4 +556,35 @@ void trap(Cpu &c, std::uint32_t pc) {
     std::fprintf(stderr, "[ee] trap at 0x%08X (ra 0x%08X)\n", pc, c.r[31].w[0]);
 }
 
+
+namespace {
+std::vector<std::uint32_t> g_code_as_loaded;
+std::uint32_t g_code_base = 0;
+bool is_jump(std::uint32_t w) { return (w >> 26) == 2u || (w >> 26) == 3u; }
+}
+
+void snapshot_code() {
+    g_code_as_loaded.clear();
+    if (g_options.code_patches_path.empty() || g_units.empty() || !g_program.empty()) return;
+    g_code_base = g_units.front().base;
+    const std::uint32_t end = std::min(g_units.back().base + g_units.back().size, kRamSize);
+    for (std::uint32_t a = g_code_base; a + 4u <= end; a += 4u) g_code_as_loaded.push_back(ld32(a));
+}
+
+void report_code_patches() {
+    if (g_code_as_loaded.empty() || !g_program.empty()) return;
+    std::vector<std::uint32_t> jumps;
+    std::size_t other = 0;
+    for (std::size_t k = 0; k < g_code_as_loaded.size(); ++k) {
+        const std::uint32_t a = g_code_base + static_cast<std::uint32_t>(k * 4u), was = g_code_as_loaded[k], now = ld32(a);
+        if (was == now) continue;
+        if (is_jump(was) && is_jump(now)) jumps.push_back(a);
+        else ++other;
+    }
+    std::ofstream out(g_options.code_patches_path, std::ios::app);
+    for (const std::uint32_t a : jumps) out << std::hex << a << "\n";
+    if (!jumps.empty()) std::fprintf(stderr, "[ee] the game rewrote %zu calls or jumps in its code\n", jumps.size());
+    if (other) std::fprintf(stderr, "[ee] %zu other words changed in the translated range (code or data)\n", other);
+}
+
 }
