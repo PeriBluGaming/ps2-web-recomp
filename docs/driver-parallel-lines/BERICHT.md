@@ -102,10 +102,34 @@ Ergebnis:
 
 Nebenbefund: Das Setup-Menü von Driver bietet selbst „Aspect Ratio: Widescreen“.
 
+## Höhere interne Auflösung (12.12.2026)
+
+Mit `PS2_SCALE=2` oder `PS2_SCALE=3` rendert die GPU intern in doppelter oder dreifacher Auflösung (1280×1024 bzw. 1920×1536 statt 640×512).
+
+Zwei Änderungen waren dafür nötig:
+
+- **CLUT-Laden parallel (Commit `f9804d9`):** Paletten wurden bisher von einer einzigen Arbeitsgruppe nacheinander geladen. Jetzt lädt je ein GPU-Thread einen Paletteneintrag. Das spart in der Stadtfahrt etwa 3 ms GPU-Zeit pro Bild (4,4 → 1,5 ms).
+- **Zwei Hänger in der Befehlswarteschlange (Commit `1736cce`):** Bei 2× und 3× blieb das Spiel nach etwa einer Minute stehen. Der VU-Thread wartete auf Platz in der Warteschlange zum Render-Thread, und dieser wartete auf Arbeit in der leeren Warteschlange. Es gab zwei Ursachen:
+  - Ein großer Eintrag am Pufferende passte nie, auch nicht in den leeren Puffer.
+  - Der Render-Thread konnte das „ich warte“-Signal des VU-Threads löschen, bevor dieser schlief. Danach weckte ihn niemand mehr.
+
+  Bei 1× trat das nur deshalb nicht auf, weil die Warteschlange dort nie voll lief.
+
+Messung im Fenster (3000 Frames Stadtfahrt mit zufälliger Eingabe, RTX 2060 SUPER):
+
+| Interne Auflösung | Geschwindigkeit | Längstes Bild | Ton |
+|---|---|---|---|
+| 1× | 50,06 fps | 31,7 ms | ohne Aussetzer |
+| 2× | 50,03 fps | 30,1 ms | praktisch ohne Aussetzer (17 ms pro Minute) |
+| 3× | 41,9 fps | 64,8 ms | deutliche Aussetzer |
+
+2× läuft also mit voller Geschwindigkeit. 3× ist auf dieser Grafikkarte zu schwer.
+
+Absicherung: WWR (55 Bilder, 54 087 275 172 Zyklen; 7500 Frames mit 36 883 590 286 Zyklen) und Driver (60 Bilder) sind bit-identisch zu vorher. Die übrigen Tests sind unverändert: ctest unter Windows 8/10 (bekannte Fehlschläge gt3_state und gt3_core), Linux 9/10 mit 7 390 676 414 Zyklen, Memory-Card-Test 30/30.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich 50–90 ms auf die Bildausgabe des Render-Threads (zuletzt 65 ms, gut eine Sekunde vor Ende eines Laufs). Das ist nicht störend, aber noch nicht untersucht.
 
 - Nur ein Teil des Spiels ist getestet: Menüs, die erste Zwischensequenz und Fahren in der Stadt. Missionen, Zwischensequenzen mit Video, Speichern/Laden und Optionsmenüs sind noch nicht geprüft.
-- Die GPU läuft mit etwa 84 % ohne viel Reserve. Szenen mit mehr Verkehr oder Effekten könnten unter 50 fps fallen.
-- Beim Explore-Lauf meldet das Spiel ein einmaliges `cfc2 28` auf VU0 (bisher ohne sichtbare Folgen).
+- Bei 1× ist die GPU-Last etwas gesunken (CLUT-Änderung). 3× schafft die RTX 2060 SUPER noch nicht. Größter verbleibender Posten sind die vielen kleinen Batches pro Bild (etwa 246 Wechsel, vor allem durch kleine Zwischenziele mit gemeinsamem Z-Puffer).
