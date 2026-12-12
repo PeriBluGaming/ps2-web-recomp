@@ -762,6 +762,12 @@ void queue_pre(const PreOp &op) {
 }
 
 void submit(WGPUTextureView present_view = nullptr, bool blit = true);
+#ifndef __EMSCRIPTEN__
+constexpr std::size_t kFieldsInFlight = 4;
+WGPUSubmissionIndex g_last_submission = 0;
+WGPUSubmissionIndex g_field_submissions[kFieldsInFlight] = {};
+std::uint64_t g_flushes = 0;
+#endif
 
 std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits) {
     Image &im = g_image;
@@ -1088,7 +1094,11 @@ void submit(WGPUTextureView present_view, bool blit) {
     {
         PS2_DIAG_SLOW_STEP(step, "slow_submit");
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+#ifdef __EMSCRIPTEN__
         wgpuQueueSubmit(g_queue, 1, &cmd);
+#else
+        g_last_submission = wgpuQueueSubmitForIndex(g_queue, 1, &cmd);
+#endif
         wgpuCommandBufferRelease(cmd);
     }
     wgpuCommandEncoderRelease(enc);
@@ -1737,6 +1747,18 @@ void flush() {
     if (g_mode == Mode::off) return;
     flush_all();
     submit();
+#ifndef __EMSCRIPTEN__
+    // Once per field: wait until the GPU has finished the work of the field kFieldsInFlight back.
+    // A window's swap chain already holds the render thread back; without one nothing did, and a
+    // GPU shared with other programs fell behind until wgpu ran out of staging memory for the
+    // uploads still waiting and the device was lost.
+    const std::size_t slot = g_flushes++ % kFieldsInFlight;
+    if (g_flushes > kFieldsInFlight && g_field_submissions[slot]) {
+        const diag::Scope timer(diag::gpu_wait);
+        wgpuDevicePoll(g_device, true, &g_field_submissions[slot]);
+    }
+    g_field_submissions[slot] = g_last_submission;
+#endif
 }
 
 void wait_idle() {
