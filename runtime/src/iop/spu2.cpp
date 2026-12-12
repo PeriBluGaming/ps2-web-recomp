@@ -73,6 +73,10 @@ struct Core {
     unsigned input_read = 0, input_count = 0;
     std::deque<Transfer> transfers;
     std::uint16_t regs[0x200] = {};
+    // A block transfer started while ATTR's transfer mode (bits 4-5) is "stop": the SPU2 does not ask for the data,
+    // so the transfer waits for the matching DMA mode (2 write, 3 read) or for the channel to be stopped or restarted.
+    Transfer held;
+    bool held_to_spu = false, holding = false;
 };
 
 std::vector<std::uint16_t> g_ram(kRamWords);
@@ -245,6 +249,20 @@ void render_input(int core, std::int32_t &left, std::int32_t &right, std::int16_
     right += k.input[slot][1] * static_cast<std::int16_t>(k.bvol[1]) >> 15;
     k.input_read = (k.input_read + 1) % kInputFrames;
     --k.input_count;
+}
+
+// A block transfer between IOP RAM and SPU RAM at TSA
+void block_transfer(Core &k, std::uint32_t madr, std::uint32_t words, bool to_spu, int channel) {
+    const std::uint32_t halfwords = words * 2;
+    if (to_spu) check_irq(k.tsa, halfwords);
+    for (std::uint32_t i = 0; i < halfwords; ++i) {
+        std::uint16_t *spu = &g_ram[(k.tsa + i) & kRamMask];
+        std::uint8_t *iop = ram_ptr(madr + i * 2);
+        if (to_spu) std::memcpy(spu, iop, 2);
+        else std::memcpy(iop, spu, 2);
+    }
+    k.tsa = (k.tsa + halfwords) & kRamMask;
+    if (channel >= 0) kernel::schedule(kernel::now() + 64 + words / 4, kernel::Job{kernel::kJobDmaDone, static_cast<std::uint32_t>(channel)});
 }
 
 std::int32_t master(std::uint16_t reg) { return reg & 0x8000u ? 0x7FFF : static_cast<std::int16_t>(reg << 1); }
@@ -456,6 +474,10 @@ void write_core(int core, std::uint32_t off, std::uint32_t value) {
         if ((value & 0x8000u) && !(k.attr & 0x8000u)) g_statx_settling[core] = 16;
         k.attr = static_cast<std::uint16_t>(value);
         if (!(value & 0x40u)) k.irq = false;
+        if (k.holding && ((value >> 4) & 3u) == (k.held_to_spu ? 2u : 3u)) {
+            k.holding = false;
+            block_transfer(k, k.held.madr, k.held.bytes / 4, k.held_to_spu, k.held.channel);
+        }
         break;
     case 0x19C: k.irqa = set_hi(k.irqa, value); break;
     case 0x19E: k.irqa = set_lo(k.irqa, value); break;
@@ -564,24 +586,27 @@ void write(std::uint32_t a, std::uint32_t v, unsigned size) {
 void dma(int core, std::uint32_t madr, std::uint32_t words, bool to_spu, int channel) {
     keep_ticking();
     Core &k = g_cores[core];
+    k.holding = false;  // a new start replaces a transfer that was still waiting
     if (to_spu && (k.admas & (1u << core))) {
         k.transfers.push_back(Transfer{madr, words * 4, channel});
         feed_input(core);
         return;
     }
-    const std::uint32_t halfwords = words * 2;
-    if (to_spu) check_irq(k.tsa, halfwords);
-    for (std::uint32_t i = 0; i < halfwords; ++i) {
-        std::uint16_t *spu = &g_ram[(k.tsa + i) & kRamMask];
-        std::uint8_t *iop = ram_ptr(madr + i * 2);
-        if (to_spu) std::memcpy(spu, iop, 2);
-        else std::memcpy(iop, spu, 2);
+    // Wild Wild Racing turns AutoDMA off and the transfer mode to stop while its music stream still restarts the
+    // channel; written to TSA, the stream ran over all of SPU RAM and the sound effects with it.
+    if (!(k.attr & 0x30u)) {
+        k.held = Transfer{madr, words * 4, channel};
+        k.held_to_spu = to_spu;
+        k.holding = true;
+        return;
     }
-    k.tsa = (k.tsa + halfwords) & kRamMask;
-    if (channel >= 0) kernel::schedule(kernel::now() + 64 + words / 4, kernel::Job{kernel::kJobDmaDone, static_cast<std::uint32_t>(channel)});
+    block_transfer(k, madr, words, to_spu, channel);
 }
 
-void stop_dma(int core) { g_cores[core].transfers.clear(); }
+void stop_dma(int core) {
+    g_cores[core].transfers.clear();
+    g_cores[core].holding = false;
+}
 
 void set_sink(std::function<void(const std::int16_t *, std::size_t)> sink) { g_sink = std::move(sink); }
 
@@ -637,6 +662,11 @@ void state(ps2::state::Stream &s) {
             s.pod(t.channel);
         });
         s.pod(k.regs);
+        if (s.version() >= 9) {
+            s.pod(k.held);
+            s.pod(k.held_to_spu);
+            s.pod(k.holding);
+        }
     }
     s.pod(g_spdif_out);
     s.pod(g_spdif_mode);
