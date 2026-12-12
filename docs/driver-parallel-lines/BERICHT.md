@@ -83,6 +83,25 @@ Absicherung: Der Memory-Card-Test besteht unter Windows und Linux, unter Windows
 
 Praxistest mit Speichern (12.12.2026): Die Karte wurde geschrieben. Die längste Rechenzeit der Emulation in einem Frame lag im ganzen Lauf bei 12 ms, vorher waren es 243 ms. Es gab keine Tonaussetzer, die Geschwindigkeit lag bei 50,12 fps.
 
+## Robustheit: zufällige Explore-Läufe (12.12.2026)
+
+Missionen und spätere Spielteile lassen sich nicht einfach ansteuern. Deshalb wurde Driver mit zufälliger, aber plausibler Eingabe erkundet. Die Läufe protokollieren jeden Code-Einsprung, der noch nicht übersetzt ist, jedes neue VU1-Programm und jeden umgeschriebenen Aufruf.
+
+| Läufe | Start | Spielzeit | Inhalt |
+|---|---|---|---|
+| 3 | Savestate in der Fahrt | je 15 000 Frames (5 min) | Fahren, Aussteigen, zu Fuß, Schießen, Pausenmenü mit Karte |
+| 2 | Savestate in der Fahrt | je 25 000 Frames (8,3 min) | dasselbe, länger; Taxi, Neustart-Dialog |
+| 2 | Spielstart | je 9 000 Frames | zufälliges Klicken durch alle Menüs: Profil, Namenseingabe, Setup, Memory-Card-Dialoge |
+
+Ergebnis:
+- Kein Absturz.
+- Kein fehlender EE-Code: Die statische Analyse hatte alle Einsprünge schon gefunden.
+- Nur die fünf bekannten Code-Umschreibungen.
+- Zwei neue VU1-Programme, die bisher interpretiert liefen. Sie sind jetzt übersetzt, der Port enthält 168 statt 165 VU1-Programme.
+- Die einzige Warnung, `[vu0] cfc2 28`, war das Lesen von FBRST. Es lieferte schon vorher korrekt 0 und ist jetzt ausdrücklich behandelt (Commit `1211d16`), die Warnung entfällt.
+
+Nebenbefund: Das Setup-Menü von Driver bietet selbst „Aspect Ratio: Widescreen“.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich 50–90 ms auf die Bildausgabe des Render-Threads (zuletzt 65 ms, gut eine Sekunde vor Ende eines Laufs). Das ist nicht störend, aber noch nicht untersucht.
