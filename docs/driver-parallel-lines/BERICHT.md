@@ -81,9 +81,11 @@ In beiden Läufen gab es je einen einzelnen Hänger von 250–320 ms mit kurzem 
 
 Absicherung: Der Memory-Card-Test besteht unter Windows und Linux, unter Windows auch 30-mal hintereinander. WWR bleibt bei 7 500 Frames und 11 000 Frames mit 55 Bildern zyklen- und bildgleich. Die Tests stehen unverändert bei 8/10 unter Windows und 9/10 unter Linux, Linux headless bleibt bei 7 390 676 414 Zyklen.
 
+Praxistest mit Speichern (12.12.2026): Die Karte wurde geschrieben. Die längste Rechenzeit der Emulation in einem Frame lag im ganzen Lauf bei 12 ms, vorher waren es 243 ms. Es gab keine Tonaussetzer, die Geschwindigkeit lag bei 50,12 fps.
+
 ## Offene Punkte
 
-- Ein Spieltest mit Speichern bestätigt die Hintergrund-Speicherung in der Praxis.
+- Beim Laden wartet die Emulation gelegentlich 50–90 ms auf die Bildausgabe des Render-Threads (zuletzt 65 ms, gut eine Sekunde vor Ende eines Laufs). Das ist nicht störend, aber noch nicht untersucht.
 
 - Nur ein Teil des Spiels ist getestet: Menüs, die erste Zwischensequenz und Fahren in der Stadt. Missionen, Zwischensequenzen mit Video, Speichern/Laden und Optionsmenüs sind noch nicht geprüft.
 - Die GPU läuft mit etwa 84 % ohne viel Reserve. Szenen mit mehr Verkehr oder Effekten könnten unter 50 fps fallen.
