@@ -51,8 +51,10 @@ struct Settings {
     int render_scale = 1;     // internal resolution, 1 to 3; the renderer takes it when graphics start
     bool widescreen = false;  // the game takes it when it starts
     bool fullscreen = false;
+    bool vsync = false;
     int volume = 100;         // percent
     bool mute = false;
+    std::string audio_device;  // by name; empty: the system's default
     int menu_dim = 60, menu_opacity = 100;  // percent
     int deadzone_left = 0, deadzone_right = 0;  // percent of a stick's travel, 0 to 50
     int rumble = 100;                           // percent
@@ -62,6 +64,7 @@ struct SettingsHost {
     std::function<Settings()> get;                // the current values (also when F11 changed one)
     std::function<void(const Settings &)> set;    // one value changed: apply what can be, save
     int running_scale = 1;                        // the renderer's resolution in this run
+    std::vector<std::string> audio_devices;       // the output devices to offer besides the default
     // not empty: the value was set elsewhere for this run (command line, environment); the row
     // shows this text and cannot be changed
     std::string scale_lock, widescreen_lock;

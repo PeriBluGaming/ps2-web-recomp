@@ -1075,6 +1075,14 @@ bool attach_window(int kind, void *display, std::uint64_t window, void *surface,
 #endif
 }
 
+void set_vsync(bool on) {
+#ifdef PS2_GPU
+    gpu::set_vsync(on);
+#else
+    (void)on;
+#endif
+}
+
 void resize_window(std::uint32_t width, std::uint32_t height) {
 #ifdef PS2_GPU
     gpu::resize_surface(width, height);

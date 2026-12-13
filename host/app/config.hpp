@@ -8,8 +8,8 @@
 //     "disc": { "path": "<disc image the player chose>" },
 //     "memcards": { "slot1": "slot1.ps2" },
 //     "window": { "width": 1280, "height": 720, "fullscreen": false },
-//     "graphics": { "render_scale": 2, "widescreen": true },
-//     "audio": { "volume": 100, "mute": false },
+//     "graphics": { "render_scale": 2, "widescreen": true, "vsync": false },
+//     "audio": { "volume": 100, "mute": false, "device": "" },
 //     "menu": { "dim": 60, "opacity": 100 },
 //     "input": { "keyboard": { "cross": ["Z"], ... }, "controller": { "cross": "a", ... },
 //                "deadzone_left": 0, "deadzone_right": 0, "rumble": 100 }
@@ -43,8 +43,10 @@ struct Config {
     bool fullscreen = false;
     int render_scale = 1;   // internal resolution of the GPU renderer, 1 to kMaxRenderScale
     bool widescreen = false;
+    bool vsync = false;
     int volume = 100;       // percent
     bool mute = false;
+    std::string audio_device;  // the output device's name; empty: the system's default
     int menu_dim = 60, menu_opacity = 100;  // the in-game menu's backdrop, percent
     std::map<std::string, std::vector<std::string>> keyboard;  // control -> key names
     std::map<std::string, std::string> controller;              // control -> controller input name

@@ -60,7 +60,7 @@ line, the file dialog and drag and drop alike.
 | `PS2_UI_TRACE=1` | *test:* print the input events the UI sees and what reaches the emulated pads |
 | `PS2_PAUSE_TEST=<run ms>,<pause ms>,<cycles>[,<first after ms>]` | *test:* pause and resume by itself (also without the UI) |
 | `PS2_AUDIO_RECORD=<file>` | *test:* write what goes to the audio device as raw 48 kHz stereo 16-bit |
-| `PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>` | *test:* press Play after `<menu ms>`, return to the main menu after `<game ms>` in the game, `<cycles>` times, then quit; `PS2_MENU_TEST_CHOOSE=<path>` chooses a disc image first; `PS2_MENU_TEST_SET="render_scale=2 widescreen=1 volume=50 mute=0 fullscreen=0"` changes settings at the start as the menu rows do. A refused start quits |
+| `PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>` | *test:* press Play after `<menu ms>`, return to the main menu after `<game ms>` in the game, `<cycles>` times, then quit; `PS2_MENU_TEST_CHOOSE=<path>` chooses a disc image first; `PS2_MENU_TEST_SET="render_scale=2 widescreen=1 volume=50 mute=0 fullscreen=0 vsync=1"` changes settings at the start as the menu rows do. A refused start quits |
 
 While the UI takes the keyboard (the menu is open, a text field is active) or the controllers
 (the menu is open), the game sees them released. A key or button the UI took, or one pressed while
@@ -98,8 +98,10 @@ Both menus show the same rows; every change is saved at once in `config.json`.
 | Graphics: Internal resolution | 1x (native), 2x, 3x | when graphics start. In the main menu, Start game restarts the program once if the choice differs from the running one (`--menu --play`); in the game, after returning to the main menu |
 | Graphics: Widescreen (16:9) | on, off | when the game starts (it reads the console's aspect setting at boot); in the game, after returning to the main menu |
 | Graphics: Fullscreen | on, off | at once; F11 does the same, and the row follows it |
+| Graphics: VSync | on, off (default) | from the next frame: the window waits for the display's refresh (FIFO) instead of showing frames at once. No tearing, a little more latency; the game keeps its own 50 or 60 frames per second, so on a display of another rate frames are shown unevenly (a variable refresh display avoids that) |
 | Audio: Volume | 0 to 100 % in steps of 5 | at once, on a squared curve (50 % is a quarter of the level), so the steps sound even |
 | Audio: Mute | on, off | at once |
+| Audio: Output device | System default, or one of the devices connected when the menu was made | at once; what is still queued plays on the new device. A saved device that is missing at start is listed as "(not connected)" and the default plays instead |
 | Display: Game dimming, Menu opacity | 0 to 100 % | at once (in-game menu only) |
 
 A row whose value came from the command line or the environment (`--widescreen`, `PS2_SCALE`) is
@@ -150,7 +152,7 @@ and Play stays unavailable.
 
 `config.json` is versioned (`format_version`), names its game (`game_id`), holds the disc image,
 the memory card, the window and the settings (`graphics.render_scale`, `graphics.widescreen`,
-`audio.volume`, `audio.mute`, `menu.dim`, `menu.opacity`) and the controls (`input.keyboard`,
+`graphics.vsync`, `audio.volume`, `audio.mute`, `audio.device`, `menu.dim`, `menu.opacity`) and the controls (`input.keyboard`,
 `input.controller`, `input.deadzone_left`, `input.deadzone_right`, `input.rumble`; a control
 that is not listed keeps its default), and keeps keys it does not know, so later versions can add settings to the same file. It is written through a temporary
 file. A file that is not valid JSON is kept as `config.json.bad-<time>` and the defaults are used;

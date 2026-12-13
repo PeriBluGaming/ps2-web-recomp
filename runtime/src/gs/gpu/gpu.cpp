@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -54,6 +55,9 @@ void *g_overlay_user = nullptr;
 WGPUSurface g_surface = nullptr;
 WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
 WGPUPresentMode g_present_mode = WGPUPresentMode_Fifo;
+// without VSync: the surface's fastest mode (mailbox or immediate); with it, FIFO (every system has it)
+WGPUPresentMode g_free_mode = WGPUPresentMode_Fifo;
+std::atomic<bool> g_vsync{false};
 std::uint32_t g_surface_width = 0, g_surface_height = 0;
 WGPURenderPipeline g_blit = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
@@ -1934,10 +1938,12 @@ bool attach_surface(const SurfaceTarget &target) {
             g_surface_format = caps.formats[i];
             break;
         }
-    g_present_mode = WGPUPresentMode_Fifo;
+    g_free_mode = WGPUPresentMode_Fifo;
     for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
         for (std::size_t i = 0; i < caps.presentModeCount; ++i)
-            if (caps.presentModes[i] == wanted) g_present_mode = wanted;
+            if (caps.presentModes[i] == wanted) g_free_mode = wanted;
+    g_present_mode = g_vsync.load() ? WGPUPresentMode_Fifo : g_free_mode;
+    if (g_vsync.load()) std::fprintf(stderr, "[gpu] vsync on\n");
     wgpuSurfaceCapabilitiesFreeMembers(caps);
     g_surface_width = target.width;
     g_surface_height = target.height;
@@ -1995,6 +2001,18 @@ bool attach_surface(const SurfaceTarget &target) {
     return g_blit != nullptr;
 }
 
+// On the presenting thread, before a frame: a changed VSync setting takes effect here.
+void follow_vsync() {
+    const bool on = g_vsync.load(std::memory_order_relaxed);
+    const WGPUPresentMode mode = on ? WGPUPresentMode_Fifo : g_free_mode;
+    if (mode == g_present_mode) return;
+    g_present_mode = mode;
+    configure_surface();
+    std::fprintf(stderr, "[gpu] vsync %s\n", on ? "on" : "off");
+}
+
+void set_vsync(bool on) { g_vsync.store(on); }
+
 void resize_surface(std::uint32_t width, std::uint32_t height) {
     if (!g_surface || (width == g_surface_width && height == g_surface_height)) return;
     g_surface_width = width;
@@ -2022,6 +2040,7 @@ void set_overlay(void (*overlay)(void *pass, std::uint32_t width, std::uint32_t 
 
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
+    follow_vsync();
     {
         PS2_DIAG_SLOW_STEP(step, "slow_flush");
         flush_all();
@@ -2074,6 +2093,7 @@ bool present(const DisplaySource &src) {
 // Before the first frame the window is only cleared, so an overlay still shows.
 bool present_again() {
     if (!g_surface) return false;
+    follow_vsync();
     if (g_have_previous) {
         const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
         const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;

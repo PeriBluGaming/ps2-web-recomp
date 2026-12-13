@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 // width/height 0: the default size
 bool open_window(bool fullscreen, int width = 0, int height = 0);
@@ -38,6 +39,10 @@ const input::Map &input_map();
 // The menus' Controls pages work on the bindings above; `changed` runs after each change (to save).
 void set_ui_input_host(std::function<void()> changed);
 #endif
+// The output devices SDL offers, by name; set_audio_device("") is the system's default. Before
+// open_window it only chooses the device that opens; after it the sound moves at once.
+std::vector<std::string> audio_devices();
+void set_audio_device(const std::string &name);
 // The game's sound level, 0 (silent) to 1 (as the game mixes it); takes effect at once.
 void set_audio_volume(float volume);
 

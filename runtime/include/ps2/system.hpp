@@ -146,6 +146,9 @@ struct WindowTarget {
 // Lets the WebGPU renderer present straight to a window or canvas instead of handing frames back.
 bool attach_window(const WindowTarget &target);
 void resize_window(std::uint32_t width, std::uint32_t height);
+// The window waits for the display's refresh before showing a frame (no tearing, a little more
+// latency). Off by default; any thread, from the next frame on, also before attach_window.
+void set_vsync(bool on);
 
 // The renderer's own WebGPU objects, for a host that draws over the picture with the same
 // device (an overlay UI). The pointers are the WGPUInstance, WGPUAdapter, WGPUDevice and WGPUQueue

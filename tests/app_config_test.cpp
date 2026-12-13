@@ -144,6 +144,18 @@ int main() {
     r = app::load_config(file, id, c);
     check(r.defaulted.size() == 2 && c.keyboard.empty() && c.controller.empty(), "binding groups of the wrong type");
 
+    // VSync and the audio device
+    r = app::load_config(file, id, c);
+    check(!c.vsync && c.audio_device.empty(), "vsync off and the default device when absent");
+    c.vsync = true;
+    c.audio_device = "Speakers (Test Device)";
+    check(app::save_config(file, id, c, error), "vsync and device are saved");
+    r = app::load_config(file, id, again);
+    check(r.defaulted.empty() && again.vsync && again.audio_device == "Speakers (Test Device)", "and load again");
+    write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "graphics": {"vsync": "yes"}, "audio": {"device": 3}})");
+    r = app::load_config(file, id, c);
+    check(r.defaulted.size() == 2 && !c.vsync && c.audio_device.empty(), "unusable vsync and device fall back");
+
     // unusable values fall back to their defaults, one by one
     write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "disc": {"path": 42},
                          "memcards": {"slot1": ""}, "window": {"width": 99999, "height": "big", "fullscreen": "yes"}})");

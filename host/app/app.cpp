@@ -107,6 +107,8 @@ ps2ui::Settings current_settings(const App &a) {
     s.fullscreen = window_state().fullscreen;
     s.volume = a.config.volume;
     s.mute = a.config.mute;
+    s.vsync = a.config.vsync;
+    s.audio_device = a.config.audio_device;
     s.menu_dim = a.config.menu_dim;
     s.menu_opacity = a.config.menu_opacity;
     s.deadzone_left = a.config.deadzone_left;
@@ -141,6 +143,10 @@ void change_settings(App &a, const ps2ui::Settings &s) {
     }
     a.config.volume = s.volume;
     a.config.mute = s.mute;
+    a.config.vsync = s.vsync;
+    ps2::set_vsync(s.vsync);
+    a.config.audio_device = s.audio_device;
+    set_audio_device(s.audio_device);
     a.config.menu_dim = s.menu_dim;
     a.config.menu_opacity = s.menu_opacity;
     a.config.deadzone_left = std::clamp(s.deadzone_left, 0, kMaxDeadzone);
@@ -262,6 +268,8 @@ int run_main_menu(const MenuArgs &args) {
         ps2::g_options.render_scale = static_cast<std::uint32_t>(a.config.render_scale);
     }
     if (args.widescreen) widescreen_lock = "Turned on by --widescreen on the command line for this run.";
+    set_audio_device(a.config.audio_device);
+    ps2::set_vsync(a.config.vsync);
     if (!open_window(a.config.fullscreen, a.config.window_width, a.config.window_height)) return 1;
     apply_volume(a.config);
     apply_input(a.config);
@@ -278,6 +286,7 @@ int run_main_menu(const MenuArgs &args) {
         host.get = [self] { return current_settings(*self); };
         host.set = [self](const ps2ui::Settings &s) { change_settings(*self, s); };
         host.running_scale = a.running_scale;
+        host.audio_devices = audio_devices();
         host.scale_lock = scale_lock;
         host.widescreen_lock = widescreen_lock;
         ps2ui::set_settings_host(std::move(host));
@@ -331,11 +340,12 @@ int run_main_menu(const MenuArgs &args) {
             else if (name == "fullscreen") s.fullscreen = value != 0;
             else if (name == "volume") s.volume = value;
             else if (name == "mute") s.mute = value != 0;
+            else if (name == "vsync") s.vsync = value != 0;
             else std::fprintf(stderr, "[app] PS2_MENU_TEST_SET: unknown setting %s\n", name.c_str());
         }
         change_settings(a, s);
-        std::fprintf(stderr, "[app] menu test: settings scale %d widescreen %d fullscreen %d volume %d mute %d\n", a.config.render_scale, a.config.widescreen ? 1 : 0,
-                     window_state().fullscreen ? 1 : 0, a.config.volume, a.config.mute ? 1 : 0);
+        std::fprintf(stderr, "[app] menu test: settings scale %d widescreen %d fullscreen %d volume %d mute %d vsync %d\n", a.config.render_scale,
+                     a.config.widescreen ? 1 : 0, window_state().fullscreen ? 1 : 0, a.config.volume, a.config.mute ? 1 : 0, a.config.vsync ? 1 : 0);
     }
 #endif
     // --play: the restart that applied a new resolution goes straight on into the game

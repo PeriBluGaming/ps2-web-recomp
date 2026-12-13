@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,7 +50,10 @@ input::Map g_input = input::defaults();
 SDL_Window *g_window = nullptr;
 SDL_Renderer *g_renderer = nullptr;
 SDL_Texture *g_texture = nullptr;
-SDL_AudioDeviceID g_audio = 0;
+std::atomic<SDL_AudioDeviceID> g_audio{0};
+// guards the sound ring between the emulation and the audio device's thread (the device can change)
+std::mutex g_ring_lock;
+std::string g_audio_device;  // the player's output device by name, "" for the system's default
 // the keyboard drives the first controller port along with the first game controller, a second one is player 2
 SDL_GameController *g_pads[2] = {};
 std::uint32_t g_tex_w = 0, g_tex_h = 0;
@@ -392,6 +396,7 @@ std::atomic<float> g_volume{1.0f};
 void audio_callback(void *, Uint8 *stream, int len) {
     std::int16_t *out = reinterpret_cast<std::int16_t *>(stream);
     const std::size_t frames = static_cast<std::size_t>(len) / 4;
+    const std::lock_guard<std::mutex> lock(g_ring_lock);
     AudioRing &r = g_ring;
     std::size_t underrun = 0, sounded = 0;
     const float volume = g_volume.load(std::memory_order_relaxed);
@@ -432,21 +437,21 @@ void audio_callback(void *, Uint8 *stream, int len) {
 }
 
 Uint32 queued_audio_bytes() {
-    SDL_LockAudioDevice(g_audio);
+    g_ring_lock.lock();
     const Uint32 bytes = static_cast<Uint32>(g_ring.size * 4);
-    SDL_UnlockAudioDevice(g_audio);
+    g_ring_lock.unlock();
     return bytes;
 }
 
 void pause_audio(bool paused) {
     if (!g_audio) return;
-    SDL_LockAudioDevice(g_audio);
+    g_ring_lock.lock();
     g_ring.paused = paused;
     if (!paused) {
         g_ring.preroll = true;
         g_ring.prerolled = 0;
     }
-    SDL_UnlockAudioDevice(g_audio);
+    g_ring_lock.unlock();
 }
 
 std::atomic<double> g_paced_ms{0.0};
@@ -586,7 +591,7 @@ void on_vblank() {
 }
 
 void queue_audio(const std::int16_t *samples, std::size_t frames) {
-    SDL_LockAudioDevice(g_audio);
+    g_ring_lock.lock();
     AudioRing &r = g_ring;
     if (r.size * 4 <= 500 * kAudioBytesPerMs && r.size + frames <= AudioRing::kFrames) {
         std::size_t at = (r.read + r.size) % AudioRing::kFrames;
@@ -599,7 +604,7 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
     } else {
         ps2::diag::add(ps2::diag::audio_dropped, frames);
     }
-    SDL_UnlockAudioDevice(g_audio);
+    g_ring_lock.unlock();
 }
 
 // Runs on the emulation thread as it stops and before it goes on again.
@@ -717,6 +722,48 @@ void save_cards_at_end() {
 
 }
 
+namespace {
+
+// The player's device, or the system's default when it is gone; 0 when there is no sound at all.
+SDL_AudioDeviceID open_audio_device() {
+    SDL_AudioSpec want{}, have{};
+    want.freq = 48000;
+    want.format = AUDIO_S16SYS;
+    want.channels = 2;
+    want.samples = 1024;
+    want.callback = audio_callback;
+    SDL_AudioDeviceID id = 0;
+    if (!g_audio_device.empty()) {
+        id = SDL_OpenAudioDevice(g_audio_device.c_str(), 0, &want, &have, 0);
+        if (!id) std::fprintf(stderr, "[window] audio device \"%s\" not available (%s), using the default\n", g_audio_device.c_str(), SDL_GetError());
+        else std::fprintf(stderr, "[window] audio device \"%s\"\n", g_audio_device.c_str());
+    }
+    if (!id) id = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    if (id) SDL_PauseAudioDevice(id, 0);
+    return id;
+}
+
+}
+
+std::vector<std::string> audio_devices() {
+    std::vector<std::string> names;
+    if (!SDL_WasInit(SDL_INIT_AUDIO)) return names;
+    const int n = SDL_GetNumAudioDevices(0);
+    for (int i = 0; i < n; ++i)
+        if (const char *name = SDL_GetAudioDeviceName(i, 0); name && *name) names.emplace_back(name);
+    return names;
+}
+
+void set_audio_device(const std::string &name) {
+    if (name == g_audio_device) return;
+    g_audio_device = name;
+    if (!g_audio) return;  // before the window opens: it opens this one
+    // closing waits for the device's thread; the ring keeps what was queued for the new device
+    SDL_CloseAudioDevice(g_audio.exchange(0));
+    g_audio = open_audio_device();
+    if (!g_audio) std::fprintf(stderr, "[window] no audio device: %s\n", SDL_GetError());
+}
+
 bool open_window(bool fullscreen, int width, int height) {
 #ifdef _WIN32
     SDL_SetMainReady();
@@ -741,20 +788,11 @@ bool open_window(bool fullscreen, int width, int height) {
         return false;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-    SDL_AudioSpec want{}, have{};
-    want.freq = 48000;
-    want.format = AUDIO_S16SYS;
-    want.channels = 2;
-    want.samples = 1024;
-    want.callback = audio_callback;
 #ifdef PS2_TEST_HOOKS
     if (const char *path = std::getenv("PS2_AUDIO_RECORD")) g_audio_record = std::fopen(path, "wb");
 #endif
-    g_audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (g_audio) {
-        SDL_PauseAudioDevice(g_audio, 0);
-        ps2::set_audio_sink(queue_audio);
-    }
+    g_audio = open_audio_device();
+    if (g_audio) ps2::set_audio_sink(queue_audio);
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
     if (fullscreen) SDL_ShowCursor(SDL_DISABLE);
@@ -791,6 +829,7 @@ bool start_window() {
             run.deadzone_left = g_input.deadzone[0];
             run.deadzone_right = g_input.deadzone[1];
             run.rumble = g_input.rumble;
+            run.audio_device = g_audio_device;
             host.set = [](const ps2ui::Settings &s) {
                 set_fullscreen(s.fullscreen);
                 const float v = static_cast<float>(s.volume) / 100.0f;
@@ -798,9 +837,12 @@ bool start_window() {
                 g_input.deadzone[0] = s.deadzone_left;
                 g_input.deadzone[1] = s.deadzone_right;
                 g_input.rumble = s.rumble;
+                ps2::set_vsync(s.vsync);
+                set_audio_device(s.audio_device);
                 run = s;
             };
             host.running_scale = run.render_scale;
+            host.audio_devices = audio_devices();
             host.scale_lock = host.widescreen_lock = "Set on the command line for this run.";
             ps2ui::set_settings_host(std::move(host));
             set_ui_input_host({});

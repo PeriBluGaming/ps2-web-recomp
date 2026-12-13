@@ -31,6 +31,8 @@ constexpr const char *kWidescreen = "settings.widescreen";
 constexpr const char *kFullscreen = "settings.fullscreen";
 constexpr const char *kVolume = "settings.volume";
 constexpr const char *kMute = "settings.mute";
+constexpr const char *kVsync = "settings.vsync";
+constexpr const char *kAudioDevice = "settings.audio_device";
 constexpr const char *kDeadLeft = "settings.deadzone_left";
 constexpr const char *kDeadRight = "settings.deadzone_right";
 constexpr const char *kRumble = "settings.rumble";
@@ -84,6 +86,9 @@ struct State {
     // the settings rows of both menus
     SettingsHost host;
     char scale_desc[384] = "", widescreen_desc[384] = "";
+    // the output device row's choices (the first is the default) and the names they stand for
+    std::vector<std::string> device_labels{"System default"}, device_names{""};
+    std::vector<const char *> device_choices;
     // the Controls pages: their rows' keys and labels (label and current binding)
     InputHost input;
     char key_ids[kMaxKeyRows][24] = {}, pad_ids[kMaxPadRows][24] = {};
@@ -248,7 +253,7 @@ bool toast_visible() { return g.toast_until && SDL_GetTicks64() < g.toast_until;
 
 bool is_setting(const char *key) {
     return !std::strcmp(key, kScale) || !std::strcmp(key, kWidescreen) || !std::strcmp(key, kFullscreen) || !std::strcmp(key, kVolume) ||
-           !std::strcmp(key, kMute) || !std::strcmp(key, kDeadLeft) || !std::strcmp(key, kDeadRight) || !std::strcmp(key, kRumble);
+           !std::strcmp(key, kMute) || !std::strcmp(key, kVsync) || !std::strcmp(key, kAudioDevice) || !std::strcmp(key, kDeadLeft) || !std::strcmp(key, kDeadRight) || !std::strcmp(key, kRumble);
 }
 
 bool setting_enabled(const char *key) {
@@ -267,6 +272,11 @@ bool settings_get(void *, const char *key, int *out) {
     else if (!std::strcmp(key, kFullscreen)) *out = s.fullscreen;
     else if (!std::strcmp(key, kVolume)) *out = s.volume;
     else if (!std::strcmp(key, kMute)) *out = s.mute;
+    else if (!std::strcmp(key, kVsync)) *out = s.vsync;
+    else if (!std::strcmp(key, kAudioDevice)) {
+        const auto it = std::find(g.device_names.begin(), g.device_names.end(), s.audio_device);
+        *out = it == g.device_names.end() ? 0 : static_cast<int>(it - g.device_names.begin());
+    }
     else if (!std::strcmp(key, kDeadLeft)) *out = s.deadzone_left;
     else if (!std::strcmp(key, kDeadRight)) *out = s.deadzone_right;
     else if (!std::strcmp(key, kRumble)) *out = s.rumble;
@@ -285,6 +295,8 @@ bool settings_set(void *, const char *key, int value) {
     else if (!std::strcmp(key, kFullscreen)) s.fullscreen = value != 0;
     else if (!std::strcmp(key, kVolume)) s.volume = std::clamp(value, 0, 100);
     else if (!std::strcmp(key, kMute)) s.mute = value != 0;
+    else if (!std::strcmp(key, kVsync)) s.vsync = value != 0;
+    else if (!std::strcmp(key, kAudioDevice)) s.audio_device = g.device_names[static_cast<std::size_t>(std::clamp(value, 0, static_cast<int>(g.device_names.size()) - 1))];
     else if (!std::strcmp(key, kDeadLeft)) s.deadzone_left = std::clamp(value, 0, 50);
     else if (!std::strcmp(key, kDeadRight)) s.deadzone_right = std::clamp(value, 0, 50);
     else if (!std::strcmp(key, kRumble)) s.rumble = std::clamp(value, 0, 100);
@@ -319,12 +331,19 @@ void settings_rows(recomp::Row *rows) {
     rows[0].choice_values = scale_values;
     rows[1] = {kWidescreen, "Graphics", "Widescreen (16:9)", g.widescreen_desc, recomp::RowKind::toggle};
     rows[2] = {kFullscreen, "Graphics", "Fullscreen", "Fill the screen. F11 switches it too.", recomp::RowKind::toggle};
-    rows[3] = {kVolume, "Audio", "Volume", "How loud the game is.", recomp::RowKind::number};
-    rows[3].maximum = 100;
-    rows[3].step = 5;
-    rows[4] = {kMute, "Audio", "Mute", "Silence the game.", recomp::RowKind::toggle};
+    rows[3] = {kVsync, "Graphics", "VSync", "Wait for the display's refresh: no tearing, a little more delay.", recomp::RowKind::toggle};
+    rows[4] = {kVolume, "Audio", "Volume", "How loud the game is.", recomp::RowKind::number};
+    rows[4].maximum = 100;
+    rows[4].step = 5;
+    rows[5] = {kMute, "Audio", "Mute", "Silence the game.", recomp::RowKind::toggle};
+    // made once per list: a menu made earlier still points at them
+    if (g.device_choices.size() != g.device_labels.size())
+        for (const std::string &label : g.device_labels) g.device_choices.push_back(label.c_str());
+    rows[6] = {kAudioDevice, "Audio", "Output device", "Where the sound plays. Switches at once.", recomp::RowKind::choice};
+    rows[6].choices = g.device_choices.data();
+    rows[6].choice_count = g.device_choices.size();
 }
-constexpr std::size_t kSettingsRows = 5;
+constexpr std::size_t kSettingsRows = 7;
 
 recomp::Menu *current_menu() { return g.main_visible ? g.main_menu : g.game_menu; }
 
@@ -906,6 +925,27 @@ bool binding() { return g.bind_kind != 0; }
 
 void set_settings_host(SettingsHost host) {
     g.host = std::move(host);
+    // the output devices offered: the default, those connected now, and the saved one if it is not
+    std::vector<std::string> labels{"System default"}, names{""};
+    for (const std::string &d : g.host.audio_devices) labels.push_back(d), names.push_back(d);
+    const std::string saved = g.host.get ? g.host.get().audio_device : std::string();
+    if (!saved.empty() && std::find(names.begin(), names.end(), saved) == names.end()) {
+        labels.push_back(saved + " (not connected)");
+        names.push_back(saved);
+    }
+    // the menus point at the choices: change them only while both can be made again
+    const bool busy = (g.main_menu && g.main_visible) || recomp::is_open(g.game_menu);
+    if (names != g.device_names && !busy) {
+        recomp::destroy(g.main_menu);
+        g.main_menu = nullptr;
+        const bool had_game = g.game_menu != nullptr;
+        recomp::destroy(g.game_menu);
+        g.game_menu = nullptr;
+        g.device_labels = std::move(labels);
+        g.device_names = std::move(names);
+        g.device_choices.clear();
+        if (had_game) create_game_menu();
+    }
     if (g.host.get) {
         const Settings s = g.host.get();
         recomp::set_backdrop(g.game_menu, s.menu_dim, s.menu_opacity);

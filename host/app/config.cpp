@@ -83,10 +83,15 @@ void read_values(const nlohmann::json &doc, Config &c, ConfigLoad &r) {
     if (const nlohmann::json *graphics = object("graphics")) {
         number(*graphics, "graphics", "render_scale", 1, kMaxRenderScale, c.render_scale);
         flag(*graphics, "graphics", "widescreen", c.widescreen);
+        flag(*graphics, "graphics", "vsync", c.vsync);
     }
     if (const nlohmann::json *audio = object("audio")) {
         number(*audio, "audio", "volume", 0, 100, c.volume);
         flag(*audio, "audio", "mute", c.mute);
+        if (const auto it = audio->find("device"); it != audio->end()) {
+            if (it->is_string() && it->get_ref<const std::string &>().find('\0') == std::string::npos) c.audio_device = it->get<std::string>();
+            else r.defaulted.push_back("audio.device");
+        }
     }
     if (const nlohmann::json *menu = object("menu")) {
         number(*menu, "menu", "dim", 0, 100, c.menu_dim);
@@ -216,17 +221,22 @@ bool save_config(const std::string &file, const std::string &game_id, Config &c,
     doc["graphics"]["widescreen"] = c.widescreen;
     doc["audio"]["volume"] = c.volume;
     doc["audio"]["mute"] = c.mute;
+    doc["audio"]["device"] = c.audio_device;
+    doc["graphics"]["vsync"] = c.vsync;
     doc["menu"]["dim"] = c.menu_dim;
     doc["menu"]["opacity"] = c.menu_opacity;
     doc["input"]["deadzone_left"] = c.deadzone_left;
     doc["input"]["deadzone_right"] = c.deadzone_right;
     doc["input"]["rumble"] = c.rumble;
-    if (!c.keyboard.empty()) {
+    // empty: every control has its default, and nothing unusable stays behind
+    if (c.keyboard.empty()) doc["input"].erase("keyboard");
+    else {
         nlohmann::json keys = nlohmann::json::object();
         for (const auto &[control, names] : c.keyboard) keys[control] = names;
         doc["input"]["keyboard"] = std::move(keys);
     }
-    if (!c.controller.empty()) {
+    if (c.controller.empty()) doc["input"].erase("controller");
+    else {
         nlohmann::json pad = nlohmann::json::object();
         for (const auto &[control, name] : c.controller) pad[control] = name;
         doc["input"]["controller"] = std::move(pad);
