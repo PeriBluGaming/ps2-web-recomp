@@ -561,14 +561,16 @@ fn texel_y(s: Setup, yi: i32) -> u32 {
     return u32(wrap_coord(yi, 1 << s.th, mode(s, 26u, 2u), s.minv, s.maxv));
 }
 
-var<private> snapshot_lo: u32 = 0u;
-var<private> snapshot_hi: u32 = 0u;
-var<private> snapshot_stride: u32 = 1u;
-var<private> snapshot_run: u32 = 1u;
+// the batch's copy of the pages it reads and draws into: a table of 512 page slots in the data (see snapshot_batch)
+var<private> snapshot_table: u32 = 0xFFFFFFFFu;
 
 fn load_texel(l: Loc, k: u32) -> u32 {
-    if (l.word >= snapshot_lo && l.word < snapshot_hi && (l.word - snapshot_lo) % snapshot_stride < snapshot_run) {
-        return (scratch[(l.word - snapshot_lo) * SCALE * SCALE + k] >> l.shift) & l.mask;
+    if (snapshot_table != 0xFFFFFFFFu) {
+        let page = (l.word >> 11u) & 511u;
+        let slot = (data[snapshot_table + (page >> 1u)] >> ((page & 1u) * 16u)) & 0xFFFFu;
+        if (slot != 0xFFFFu) {
+            return (scratch[(slot * 2048u + (l.word & 2047u)) * SCALE * SCALE + k] >> l.shift) & l.mask;
+        }
     }
     return load_at(l, k);
 }
@@ -1183,9 +1185,8 @@ fn snapshot(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= prm(1u)) {
         return;
     }
-    let run = prm(3u) * SCALE * SCALE;
-    let at = (i / run) * prm(2u) * SCALE * SCALE + i % run;
-    scratch[at] = atomicLoad(&vram[prm(0u) * SCALE * SCALE + at]);
+    let per = 2048u * SCALE * SCALE;
+    scratch[i] = atomicLoad(&vram[data[prm(0u) + i / per] * per + i % per]);
 }
 
 @compute @workgroup_size(64)
@@ -1217,10 +1218,7 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
     let lists = prm(4u);
     let prims = prm(1u);
     let setups = prm(2u);
-    snapshot_lo = prm(5u);
-    snapshot_hi = prm(6u);
-    snapshot_stride = max(prm(7u), 1u);
-    snapshot_run = prm(8u);
+    snapshot_table = prm(5u);
     var last_setup = 0xFFFFFFFFu;
     var s: Setup;
     for (var i = 0u; i < count; i = i + 1u) {

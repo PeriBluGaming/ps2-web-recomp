@@ -425,9 +425,51 @@ Prüfung:
 - Linux (WSL, clang 18): ohne Warnungen, 9/10 Tests (gt3_state wie bisher), 1500 Frames headless mit
   denselben Zyklen in beiden Builds.
 
+## Dreifache Auflösung (13.12.2026)
+
+Messung mit GPU-Zeitstempeln bei 3× (Stadtfahrt, 200 Bilder): 25,1 ms GPU-Zeit pro Bild, davon 19,4 ms
+Rastern und 3,7 ms Kopien („Snapshots“).
+
+**Snapshots nur noch seitenweise.** Liest ein Batch Speicher, in den er selbst zeichnet, bekommt er den
+Stand von vor dem Batch: Diese Stellen werden vorher kopiert. Bisher war die Kopie ein zusammenhängender
+Adressbereich. Driver zeichnet seine Bildeffekte (Tiefenunschärfe u. ä.) aber in 20 senkrechten Streifen,
+und jeder Streifen beginnt am oberen Rand. Dort galt der gelesene Bereich als unbegrenzt: die ganze
+1024×1024-Textur, die rechnerisch den Z-Puffer überdeckt. So wurden pro Bild 74-mal bis zu 12 MB kopiert.
+Jetzt werden genau die 8-KB-Seiten kopiert, die ein Batch liest und zugleich beschreibt. Der Raster-Shader
+findet sie über eine Tabelle mit 512 Einträgen. Ein Lesebereich, der im REPEAT-Modus über den Rand der
+Textur hinausgeht, zählt als zwei Stücke statt als ganze Textur.
+
+Ergebnis bei 3×:
+
+| | vorher | nachher |
+|---|---|---|
+| GPU-Zeit pro Bild (Zeitstempel) | 25,1 ms | 21,3 ms |
+| davon Kopien | 3,7 ms | 0,5 ms |
+| im Fenster, 3000 Bilder Stadtfahrt | 44,9 fps | 49,3 fps |
+| Tonaussetzer | 6,2 s pro Minute | 1,0 s pro Minute |
+| längstes Bild | 72 ms | 40 ms |
+
+Die Bilder sind bit-identisch: WWR 55 und Driver 60 Bilder (1×), dazu 24 Bilder der Stadtfahrt bei 3×
+im Vergleich mit dem alten Stand. Zyklen unverändert, ctest 8/10 wie zuvor, Linux 9/10 mit denselben Zyklen.
+
+Ausprobiert und verworfen (jeweils GPU-Zeit bei 3×, Ausgangswert 21,3 ms):
+
+- Ein GPU-Thread pro PS2-Pixel mit allen 9 Teilpunkten statt einem Thread pro Teilpunkt: 57 ms. Die GPU
+  braucht viele Threads gleichzeitig, um Speicherwartezeiten zu überbrücken.
+- Texturseiten großer Batches vorher in einen normalen Puffer kopieren (nicht-atomare Lesezugriffe): 21,4 ms.
+- Swizzle-Tabellen der 32- und 16-Bit-Formate durch Rechnung ersetzen (nur als Obergrenze gemessen): 21,5 ms.
+- Ein atomarer statt zwei Schreibzugriffe für 16-Bit-Pixel (nur als Obergrenze gemessen): 20,8 ms.
+- Einstellungen pro Dreieck neu laden statt halten: 23,5 ms.
+- DX12 statt Vulkan: 27,5 ms.
+
+Hinweis zur Messung: Mit `PS2_GPU_PROFILE` bekommt jeder GPU-Auftrag einen eigenen Durchgang mit
+Zeitstempeln. Kleine Aufträge erscheinen dort teurer als im normalen Betrieb, in dem alle Aufträge eines
+Bildes in einem Durchgang laufen. Maßgeblich ist die Messung im Fenster.
+
+Rest: In einzelnen dichten Stellen der Stadt fällt 3× noch auf 37–42 fps. 2× läuft durchgehend mit vollen
+50 fps.
+
 ## Offene Punkte
 
-- Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
-
 - Missionen ab der ersten, Zwischensequenzen zwischen den Missionen sowie Scheitern und Wiederholen einer Mission sind noch nicht geprüft; das geht nur im Spieltest. Menüs, Videos, Optionen, Speichern und Laden sind geprüft (siehe oben).
-- Bei 1× ist die GPU-Last etwas gesunken (CLUT-Änderung). 3× schafft die RTX 2060 SUPER noch nicht. Größter verbleibender Posten sind die vielen kleinen Batches pro Bild (etwa 246 Wechsel, vor allem durch kleine Zwischenziele mit gemeinsamem Z-Puffer).
+- 3× erreicht auf der RTX 2060 SUPER im Schnitt 49,3 fps, an dichten Stellen der Stadt 37–42 fps (siehe „Dreifache Auflösung“). Der größte Posten ist das Rastern selbst, vor allem das Abtasten der Texturen (etwa 8 ms von 19 ms). Für weitere Schritte wäre ein GPU-Profiler (z. B. Nsight Graphics) nötig, um Registerdruck und Auslastung der Shader zu sehen.

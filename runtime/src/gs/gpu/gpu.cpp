@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -434,6 +435,18 @@ bool reads_untouched_byte(std::uint32_t fpsm, std::uint32_t tpsm) {
     return fpsm == PSMCT24 && (tpsm == PSMT8H || tpsm == PSMT4HL || tpsm == PSMT4HH);
 }
 
+// The texel runs an FST sprite reads (one texel of margin each side), before any wrapping at the texture's edges.
+bool sprite_texels(const std::uint32_t *rec, const std::uint32_t *setup, int &a0, int &a1, int &b0, int &b1) {
+    if (rec[1] != 1 || !(setup[0] & 16u)) return false;
+    float uv[6];
+    std::memcpy(uv, rec + 15, sizeof uv);
+    a0 = static_cast<int>(std::floor(std::min(uv[0], uv[3]) / 16.0f)) - 1;
+    a1 = static_cast<int>(std::ceil(std::max(uv[0], uv[3]) / 16.0f)) + 1;
+    b0 = static_cast<int>(std::floor(std::min(uv[1], uv[4]) / 16.0f)) - 1;
+    b1 = static_cast<int>(std::ceil(std::max(uv[1], uv[4]) / 16.0f)) + 1;
+    return true;
+}
+
 bool read_rect(const std::uint32_t *rec, const std::uint32_t *setup, int &u0, int &v0, int &u1, int &v1) {
     const int tw = std::max(1 << (setup[15] & 0xFFu), static_cast<int>(setup[18] >> 16) + 1), th = std::max(1 << (setup[15] >> 8), static_cast<int>(setup[19] >> 16) + 1);
     u0 = v0 = 0;
@@ -552,9 +565,55 @@ void plan_decodes(std::uint32_t prims) {
     }
 }
 
-std::uint32_t snapshot_batch(std::uint32_t prims, std::uint32_t &lo, std::uint32_t &hi, std::uint32_t &stride, std::uint32_t &run) {
+// The VRAM pages (8 KB, 512 of them) holding a buffer's pixels in a rectangle.
+using PageSet = std::bitset<512>;
+void mark_pages(PageSet &set, std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, int x0, int y0, int x1, int y1) {
+    x0 = std::max(x0, 0);
+    y0 = std::max(y0, 0);
+    if (x1 < x0 || y1 < y0) return;
+    std::uint32_t pw, ph;
+    page_size(psm, pw, ph);
+    const std::uint64_t per_row = std::max<std::uint32_t>(1, bw * 64 / pw);
+    const std::uint64_t base = static_cast<std::uint64_t>(bp) * 256;
+    for (std::uint64_t row = static_cast<std::uint64_t>(y0) / ph; row <= static_cast<std::uint64_t>(y1) / ph; ++row)
+        for (std::uint64_t col = static_cast<std::uint64_t>(x0) / pw; col <= static_cast<std::uint64_t>(x1) / pw; ++col) {
+            const std::uint64_t at = base + (col + row * per_row) * 8192;
+            set.set((at >> 13) & 511u);
+            set.set(((at + 8191) >> 13) & 511u);
+        }
+}
+
+// The texels a draw can read along one axis, as at most two runs: a run reaching past the texture's edge in
+// REPEAT mode comes back from the other side.
+int axis_runs(int lo, int hi, int size, std::uint32_t wrap, int runs[4]) {
+    if (lo >= 0 && hi < size) {
+        runs[0] = lo;
+        runs[1] = hi;
+        return 1;
+    }
+    if (wrap == 0 && hi - lo + 1 < size) {
+        runs[0] = std::max(lo, 0);
+        runs[1] = std::min(hi, size - 1);
+        if (lo < 0) {
+            runs[2] = lo + size;
+            runs[3] = size - 1;
+        } else {
+            runs[2] = 0;
+            runs[3] = hi - size;
+        }
+        return 2;
+    }
+    runs[0] = 0;
+    runs[1] = size - 1;
+    return 1;
+}
+
+// A batch reading pages it also draws into reads them as they were before the batch (as PCSX2 does): those
+// pages are copied first, and the raster looks them up in a table of 512 page slots kept with the batch.
+// Returns the words copied; table is the table's offset in the data (or ~0u: no copy).
+std::uint32_t snapshot_batch(std::uint32_t prims, std::uint32_t &table) {
     Batch &b = g_batch;
-    lo = hi = stride = run = 0;
+    table = ~0u;
     if (g_batch_reads.empty()) return 0;
     const Range fb = pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
     const Range z = pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
@@ -562,14 +621,10 @@ std::uint32_t snapshot_batch(std::uint32_t prims, std::uint32_t &lo, std::uint32
     bool any = false;
     for (const Range &t : g_batch_reads) any = any || written(t);
     if (!any) return 0;
-    std::uint32_t pw, ph;
-    page_size(b.fpsm, pw, ph);
-    const int per_row = static_cast<int>(std::max<std::uint32_t>(1, b.fbw * 64 / pw));
-    const int fx0 = std::max(b.minx, 0) / static_cast<int>(pw), fy0 = std::max(b.miny, 0) / static_cast<int>(ph);
-    const int fx1 = b.maxx / static_cast<int>(pw), fy1 = b.maxy / static_cast<int>(ph);
-    int px0 = 1 << 30, py0 = 1 << 30, px1 = -1, py1 = -1;
-    bool rect = fx1 < per_row;
-    Range shared;
+    PageSet fb_pages, z_pages, copy;
+    mark_pages(fb_pages, b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
+    if (b.zwrite) mark_pages(z_pages, b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
+    std::uint32_t last[8] = {~0u};
     for (std::uint32_t i = 0; i < prims; ++i) {
         const std::uint32_t *rec = b.prims.data() + i * kPrimWords;
         const std::uint32_t *setup = b.setups.data() + rec[0] * kSetupWords;
@@ -577,46 +632,45 @@ std::uint32_t snapshot_batch(std::uint32_t prims, std::uint32_t &lo, std::uint32
         int u0, v0, u1, v1;
         read_rect(rec, setup, u0, v0, u1, v1);
         const Range t = region(setup[12], setup[13], setup[14], u0, v0, u1, v1);
-        if (b.zwrite && t.overlaps(z.lo, z.hi)) {
-            shared.add(std::max(t.lo, z.lo), std::min(t.hi, z.hi));
-            rect = false;
+        const bool z_hit = b.zwrite && t.overlaps(z.lo, z.hi);
+        const bool fb_hit = t.overlaps(fb.lo, fb.hi) && !reads_untouched_byte(b.fpsm, setup[14]);
+        if (!z_hit && !fb_hit) continue;
+        const std::uint32_t key[8] = {setup[12], setup[13], setup[14], static_cast<std::uint32_t>(u0), static_cast<std::uint32_t>(v0),
+                                      static_cast<std::uint32_t>(u1), static_cast<std::uint32_t>(v1), setup[7] | (fb_hit ? 1u : 0u) | (z_hit ? 2u : 0u)};
+        if (std::equal(key, key + 8, last)) continue;
+        std::copy(key, key + 8, last);
+        // read_rect gives the whole texture when a run passes an edge; the runs are worked out again here
+        const int tw = std::max(1 << (setup[15] & 0xFFu), static_cast<int>(setup[18] >> 16) + 1);
+        const int th = std::max(1 << (setup[15] >> 8), static_cast<int>(setup[19] >> 16) + 1);
+        int us[4], vs[4];
+        int nu = 1, nv = 1;
+        us[0] = u0;
+        us[1] = u1;
+        vs[0] = v0;
+        vs[1] = v1;
+        int a0, a1, b0, b1;
+        if (sprite_texels(rec, setup, a0, a1, b0, b1)) {
+            nu = axis_runs(a0, a1, tw, (setup[7] >> 24) & 3u, us);
+            nv = axis_runs(b0, b1, th, (setup[7] >> 26) & 3u, vs);
         }
-        if (!t.overlaps(fb.lo, fb.hi) || reads_untouched_byte(b.fpsm, setup[14])) continue;
-        shared.add(std::max(t.lo, fb.lo), std::min(t.hi, fb.hi));
-        std::uint32_t tpw, tph;
-        page_size(setup[14], tpw, tph);
-        if (setup[12] != b.fbp || setup[13] != b.fbw || tpw != pw || tph != ph || u1 / static_cast<int>(pw) >= per_row) {
-            rect = false;
-            continue;
-        }
-        const int x0 = std::max(u0 / static_cast<int>(pw), fx0), y0 = std::max(v0 / static_cast<int>(ph), fy0);
-        const int x1 = std::min(u1 / static_cast<int>(pw), fx1), y1 = std::min(v1 / static_cast<int>(ph), fy1);
-        if (x0 > x1 || y0 > y1) continue;
-        px0 = std::min(px0, x0);
-        py0 = std::min(py0, y0);
-        px1 = std::max(px1, x1);
-        py1 = std::max(py1, y1);
+        PageSet read;
+        for (int iu = 0; iu < nu; ++iu)
+            for (int iv = 0; iv < nv; ++iv) mark_pages(read, setup[12], setup[13], setup[14], us[iu * 2], vs[iv * 2], us[iu * 2 + 1], vs[iv * 2 + 1]);
+        if (fb_hit) copy |= read & fb_pages;
+        if (z_hit) copy |= read & z_pages;
     }
-    if (shared.lo >= shared.hi) return 0;
-    if (rect && px1 >= 0) {
-        const std::uint64_t base = static_cast<std::uint64_t>(b.fbp) * 256 + (static_cast<std::uint64_t>(px0) + static_cast<std::uint64_t>(py0) * per_row) * 8192;
-        if (base + static_cast<std::uint64_t>(py1 - py0 + 1) * per_row * 8192 <= kMemorySize) {
-            lo = static_cast<std::uint32_t>(base / 4);
-            run = static_cast<std::uint32_t>(px1 - px0 + 1) * 2048u;
-            stride = static_cast<std::uint32_t>(per_row) * 2048u;
-            const std::uint32_t rows = static_cast<std::uint32_t>(py1 - py0 + 1);
-            hi = lo + (rows - 1) * stride + run;
-            const std::uint32_t words = rows * run * g_scale * g_scale;
-            dispatch_linear(kSnapshot, words, push_params({lo, words, stride, run}));
-            return words;
-        }
+    const std::uint32_t count = static_cast<std::uint32_t>(copy.count());
+    if (!count) return 0;
+    std::uint32_t *w = g_arena.grow(256 + count);
+    table = static_cast<std::uint32_t>(w - g_arena.data());
+    auto *slots = reinterpret_cast<std::uint16_t *>(w);
+    std::uint32_t n = 0;
+    for (std::uint32_t page = 0; page < 512; ++page) {
+        slots[page] = copy.test(page) ? static_cast<std::uint16_t>(n) : 0xFFFFu;
+        if (copy.test(page)) w[256 + n++] = page;
     }
-    lo = static_cast<std::uint32_t>(std::min<std::uint64_t>(shared.lo, kMemorySize) / 4);
-    hi = static_cast<std::uint32_t>(std::min<std::uint64_t>(shared.hi, kMemorySize) / 4);
-    if (hi <= lo) return 0;
-    stride = run = hi - lo;
-    const std::uint32_t words = (hi - lo) * g_scale * g_scale;
-    dispatch_linear(kSnapshot, words, push_params({lo, words, stride, run}));
+    const std::uint32_t words = count * 2048u * g_scale * g_scale;
+    dispatch_linear(kSnapshot, words, push_params({table + 256, words}));
     return words;
 }
 
@@ -682,9 +736,9 @@ void flush_batch() {
         }
     }
     for (std::uint32_t t : g_touched) g_tile_count[t] = 0;
-    std::uint32_t snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run;
-    const std::uint32_t snapshot = snapshot_batch(prims, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run);
-    const std::uint32_t param = push_params({tile_offset, prim_offset, setup_offset, tiles, list_offset, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run});
+    std::uint32_t snapshot_table;
+    const std::uint32_t snapshot = snapshot_batch(prims, snapshot_table);
+    const std::uint32_t param = push_params({tile_offset, prim_offset, setup_offset, tiles, list_offset, snapshot_table});
     note_raster(prims, tiles, total, snapshot);
     g_commands.push_back({kRaster, std::min(tiles, 1024u), (tiles + 1023) / 1024, param});
     mark_rendered(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy));
