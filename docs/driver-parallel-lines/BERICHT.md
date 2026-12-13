@@ -334,6 +334,7 @@ Hauptmenü und F2-Menü lassen sich jetzt pro Spiel gestalten (Commit `2a3afb3`)
 **Driver-Theme** (im Driver-Repo unter `theme/`):
 - Farben: Dunkelgrau mit Orange-Rot als Akzent und Bernstein für Überschriften und Fokus.
 - Hintergrund: eine nächtliche Skyline. Sie ist per Skript aus Zufallszahlen erzeugt (`scripts/theme-hintergrund.py`) und enthält keine Spieldaten.
+- Das Bild selbst liegt nicht im Repo, weil `*.png` dort zum Schutz vor Screenshots ausgeschlossen ist. `port-driver.sh` erzeugt es.
 - Ein Logo liegt nicht bei, weil das Spiel-Logo Spieldaten wäre. Wer eines möchte, legt es mit einer eigenen `theme.ini` im Konfigordner fest.
 - Das Startskript kopiert das Theme bei jedem Start neben das Programm.
 
