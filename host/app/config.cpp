@@ -92,6 +92,38 @@ void read_values(const nlohmann::json &doc, Config &c, ConfigLoad &r) {
         number(*menu, "menu", "dim", 0, 100, c.menu_dim);
         number(*menu, "menu", "opacity", 0, 100, c.menu_opacity);
     }
+    if (const nlohmann::json *in = object("input")) {
+        number(*in, "input", "deadzone_left", 0, kMaxDeadzone, c.deadzone_left);
+        number(*in, "input", "deadzone_right", 0, kMaxDeadzone, c.deadzone_right);
+        number(*in, "input", "rumble", 0, 100, c.rumble);
+        const auto group = [&](const char *key) -> const nlohmann::json * {
+            const auto it = in->find(key);
+            if (it == in->end()) return nullptr;
+            if (it->is_object()) return &*it;
+            r.defaulted.push_back(std::string("input.") + key);
+            return nullptr;
+        };
+        if (const nlohmann::json *keys = group("keyboard")) {
+            for (const auto &[control, value] : keys->items()) {
+                std::vector<std::string> names;
+                bool ok = value.is_array() || value.is_string();
+                if (value.is_string()) names.push_back(value.get<std::string>());
+                else if (value.is_array())
+                    for (const nlohmann::json &name : value) {
+                        if (!name.is_string()) ok = false;
+                        else names.push_back(name.get<std::string>());
+                    }
+                if (ok) c.keyboard[control] = std::move(names);
+                else r.defaulted.push_back("input.keyboard." + control);
+            }
+        }
+        if (const nlohmann::json *pad = group("controller")) {
+            for (const auto &[control, value] : pad->items()) {
+                if (value.is_string()) c.controller[control] = value.get<std::string>();
+                else r.defaulted.push_back("input.controller." + control);
+            }
+        }
+    }
 }
 
 }
@@ -178,7 +210,7 @@ bool save_config(const std::string &file, const std::string &game_id, Config &c,
         doc["window"]["height"] = c.window_height;
     }
     doc["window"]["fullscreen"] = c.fullscreen;
-    for (const char *group : {"graphics", "audio", "menu"})
+    for (const char *group : {"graphics", "audio", "menu", "input"})
         if (!doc[group].is_object()) doc[group] = nlohmann::json::object();
     doc["graphics"]["render_scale"] = c.render_scale;
     doc["graphics"]["widescreen"] = c.widescreen;
@@ -186,6 +218,19 @@ bool save_config(const std::string &file, const std::string &game_id, Config &c,
     doc["audio"]["mute"] = c.mute;
     doc["menu"]["dim"] = c.menu_dim;
     doc["menu"]["opacity"] = c.menu_opacity;
+    doc["input"]["deadzone_left"] = c.deadzone_left;
+    doc["input"]["deadzone_right"] = c.deadzone_right;
+    doc["input"]["rumble"] = c.rumble;
+    if (!c.keyboard.empty()) {
+        nlohmann::json keys = nlohmann::json::object();
+        for (const auto &[control, names] : c.keyboard) keys[control] = names;
+        doc["input"]["keyboard"] = std::move(keys);
+    }
+    if (!c.controller.empty()) {
+        nlohmann::json pad = nlohmann::json::object();
+        for (const auto &[control, name] : c.controller) pad[control] = name;
+        doc["input"]["controller"] = std::move(pad);
+    }
     // invalid UTF-8 in a path must not throw: replace it in the file instead
     const std::string text = doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
     if (!ps2::files::write_atomic(file, text.data(), text.size(), &error)) return false;

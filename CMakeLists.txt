@@ -200,7 +200,7 @@ if(PS2_GENERATED)
     endif()
     find_package(SDL2 QUIET)
     if(SDL2_FOUND AND NOT EMSCRIPTEN)
-        target_sources(ps2run PRIVATE host/window.cpp)
+        target_sources(ps2run PRIVATE host/window.cpp host/input_map.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         target_link_libraries(ps2run PRIVATE SDL2::SDL2)
         # optional native UI over the WebGPU picture (ui/); off by default, web and headless never use it

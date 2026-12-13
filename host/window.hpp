@@ -1,5 +1,7 @@
 #pragma once
 
+#include "input_map.hpp"
+
 #include <functional>
 #include <string>
 
@@ -29,6 +31,13 @@ WindowState window_state();
 void set_window_title(const std::string &title);
 // As F11 does.
 void set_fullscreen(bool fullscreen);
+// What keys and controller inputs do on the pad; takes effect at once.
+void set_input_map(const input::Map &map);
+const input::Map &input_map();
+#ifdef PS2_UI
+// The menus' Controls pages work on the bindings above; `changed` runs after each change (to save).
+void set_ui_input_host(std::function<void()> changed);
+#endif
 // The game's sound level, 0 (silent) to 1 (as the game mixes it); takes effect at once.
 void set_audio_volume(float volume);
 

@@ -73,6 +73,8 @@ void set_status(Menu *menu, const char *text);
 // A second press of the same row within a few seconds returns true (recomp-ui's confirmation).
 bool confirm(Menu *menu, const char *key, const char *prompt);
 void set_toast(Menu *menu, const char *title, const char *body);
+// The key of the row the selection is on; nullptr for a section or folder row.
+const char *selected_key(Menu *menu);
 // The in-game menu's backdrop: how dark the game gets behind it and how opaque the menu is, percent.
 void set_backdrop(Menu *menu, int dim, int opacity);
 

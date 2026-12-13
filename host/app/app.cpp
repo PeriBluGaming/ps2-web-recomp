@@ -109,7 +109,20 @@ ps2ui::Settings current_settings(const App &a) {
     s.mute = a.config.mute;
     s.menu_dim = a.config.menu_dim;
     s.menu_opacity = a.config.menu_opacity;
+    s.deadzone_left = a.config.deadzone_left;
+    s.deadzone_right = a.config.deadzone_right;
+    s.rumble = a.config.rumble;
     return s;
+}
+
+// The saved bindings over the defaults, with the deadzones and the vibration.
+void apply_input(const Config &c) {
+    input::Map map = input::defaults();
+    input::read_names(map, c.keyboard, c.controller);
+    map.deadzone[0] = c.deadzone_left;
+    map.deadzone[1] = c.deadzone_right;
+    map.rumble = c.rumble;
+    set_input_map(map);
 }
 
 // The slider's percent on a squared curve: the steps sound more even than on a straight line.
@@ -130,6 +143,14 @@ void change_settings(App &a, const ps2ui::Settings &s) {
     a.config.mute = s.mute;
     a.config.menu_dim = s.menu_dim;
     a.config.menu_opacity = s.menu_opacity;
+    a.config.deadzone_left = std::clamp(s.deadzone_left, 0, kMaxDeadzone);
+    a.config.deadzone_right = std::clamp(s.deadzone_right, 0, kMaxDeadzone);
+    a.config.rumble = std::clamp(s.rumble, 0, 100);
+    input::Map map = input_map();
+    map.deadzone[0] = a.config.deadzone_left;
+    map.deadzone[1] = a.config.deadzone_right;
+    map.rumble = a.config.rumble;
+    set_input_map(map);
     apply_volume(a.config);
     save(a);
 }
@@ -243,6 +264,7 @@ int run_main_menu(const MenuArgs &args) {
     if (args.widescreen) widescreen_lock = "Turned on by --widescreen on the command line for this run.";
     if (!open_window(a.config.fullscreen, a.config.window_width, a.config.window_height)) return 1;
     apply_volume(a.config);
+    apply_input(a.config);
     if (!start_window() || !ps2ui::active()) {
         message_box(a.manifest.title, "The main menu needs WebGPU (Vulkan, Direct3D 12 or Metal), which is not available here. "
                                       "The game can still be started from the command line.");
@@ -259,6 +281,11 @@ int run_main_menu(const MenuArgs &args) {
         host.scale_lock = scale_lock;
         host.widescreen_lock = widescreen_lock;
         ps2ui::set_settings_host(std::move(host));
+        // the Controls pages change the window's bindings; each change is saved
+        set_ui_input_host([self] {
+            input::write_names(input_map(), self->config.keyboard, self->config.controller);
+            save(*self);
+        });
     }
 
     ps2ui::AppInfo info;

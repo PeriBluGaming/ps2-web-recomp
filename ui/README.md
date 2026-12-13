@@ -6,10 +6,10 @@ It uses Dear ImGui and the renderer-independent in-game menu of
 WebGPU device (wgpu-native). It needs no OpenGL and no thread of its own.
 
 Status: **M3 and the first settings.** Started without arguments, `ps2run` opens a main menu
-before any emulation runs: Play (choose and check the disc image, start), Graphics and Audio (see
-[Settings](#settings)), Mods (a placeholder for a later milestone), About and Exit. The game then
+before any emulation runs: Play (choose and check the disc image, start), Graphics, Audio and
+Controls (see [Settings](#settings) and [Controls](#controls)), Mods (a placeholder for a later milestone), About and Exit. The game then
 runs in the same window on the same WebGPU device. The in-game menu (F2) pauses the game and has
-the same Graphics and Audio rows; "Return to launcher" saves the memory card and the configuration
+the same Graphics, Audio and Controls rows; "Return to launcher" saves the memory card and the configuration
 and restarts the program into the main menu.
 
 ## Building
@@ -108,6 +108,31 @@ same rows in its in-game menu: volume, mute and fullscreen work for that run, no
 resolution and widescreen are locked to what the command line chose. At 100 % and not muted, the
 sound reaches the device unchanged.
 
+## Controls
+
+The Controls section holds two folders and three values, in both menus; every change takes effect
+at once and is saved at once.
+
+- **Keyboard**: one row per pad button and per direction of the two analog sticks, each showing its
+  key. Enter on a row waits up to eight seconds for the new key; Esc keeps the old one, Delete
+  clears it (Delete also clears the selected row without Enter). A key that another control had
+  leaves it, and a notice says so ("Y no longer does Cross."). F1, F2, F9, F11 and Esc stay with
+  the program and are refused. "Reset keyboard" (press twice) restores the defaults.
+- **Controller**: one row per pad button. Enter waits for a controller button or a trigger (pressed
+  past half way); a trigger keeps its pressure on L2 and R2. Esc on the keyboard keeps the old
+  input, Delete clears it, "Reset controller" restores the defaults. The sticks always drive the
+  pad's sticks.
+- **Left stick deadzone, Right stick deadzone**: 0 to 50 % of the stick's travel that the game does
+  not see; beyond it the rest of the travel is stretched over the full range, the same in every
+  direction. 0 (the default) passes the stick through unchanged.
+- **Vibration**: 0 to 100 % of the motors' strength.
+
+Keys are stored by their place on the keyboard (SDL scancode names such as `Z`), so a binding means
+the same key on every layout; the rows show what that key says on the keyboard in use, so the
+default Cross key reads "Y" on a German keyboard. The defaults are the keys the window always had
+(see the main README). A game started from the command line has the same rows in its in-game menu;
+there the changes last for that run only.
+
 ## Configuration and memory cards
 
 Each game has its own folder, named by its game id from the manifest:
@@ -125,7 +150,9 @@ and Play stays unavailable.
 
 `config.json` is versioned (`format_version`), names its game (`game_id`), holds the disc image,
 the memory card, the window and the settings (`graphics.render_scale`, `graphics.widescreen`,
-`audio.volume`, `audio.mute`, `menu.dim`, `menu.opacity`), and keeps keys it does not know, so later versions can add settings to the same file. It is written through a temporary
+`audio.volume`, `audio.mute`, `menu.dim`, `menu.opacity`) and the controls (`input.keyboard`,
+`input.controller`, `input.deadzone_left`, `input.deadzone_right`, `input.rumble`; a control
+that is not listed keeps its default), and keeps keys it does not know, so later versions can add settings to the same file. It is written through a temporary
 file. A file that is not valid JSON is kept as `config.json.bad-<time>` and the defaults are used;
 a file of another game or of a newer format is read where possible but never overwritten; a value
 of the wrong type or out of range falls back to its default alone.

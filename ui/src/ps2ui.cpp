@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace ps2ui {
 namespace {
@@ -30,6 +31,15 @@ constexpr const char *kWidescreen = "settings.widescreen";
 constexpr const char *kFullscreen = "settings.fullscreen";
 constexpr const char *kVolume = "settings.volume";
 constexpr const char *kMute = "settings.mute";
+constexpr const char *kDeadLeft = "settings.deadzone_left";
+constexpr const char *kDeadRight = "settings.deadzone_right";
+constexpr const char *kRumble = "settings.rumble";
+constexpr const char *kKeyRow = "input.key.";
+constexpr const char *kPadRow = "input.pad.";
+constexpr const char *kResetKeys = "input.reset_keyboard";
+constexpr const char *kResetPad = "input.reset_controller";
+constexpr int kMaxKeyRows = 32, kMaxPadRows = 16;
+constexpr std::uint64_t kBindWait = 8000;  // ms a Controls row waits for its key or button
 constexpr const char *kMods = "main.mods";
 constexpr const char *kAboutGame = "main.about.game";
 constexpr const char *kAboutId = "main.about.id";
@@ -74,6 +84,13 @@ struct State {
     // the settings rows of both menus
     SettingsHost host;
     char scale_desc[384] = "", widescreen_desc[384] = "";
+    // the Controls pages: their rows' keys and labels (label and current binding)
+    InputHost input;
+    char key_ids[kMaxKeyRows][24] = {}, pad_ids[kMaxPadRows][24] = {};
+    char key_labels[kMaxKeyRows][160] = {}, pad_labels[kMaxPadRows][160] = {};
+    int bind_kind = 0;  // 1: a keyboard row waits for a key, 2: a controller row for a button
+    int bind_row = 0;
+    std::uint64_t bind_since = 0;
     // the dialog for typing a path
     bool path_open = false, path_focus = false;
     std::string path_buffer;
@@ -231,7 +248,7 @@ bool toast_visible() { return g.toast_until && SDL_GetTicks64() < g.toast_until;
 
 bool is_setting(const char *key) {
     return !std::strcmp(key, kScale) || !std::strcmp(key, kWidescreen) || !std::strcmp(key, kFullscreen) || !std::strcmp(key, kVolume) ||
-           !std::strcmp(key, kMute);
+           !std::strcmp(key, kMute) || !std::strcmp(key, kDeadLeft) || !std::strcmp(key, kDeadRight) || !std::strcmp(key, kRumble);
 }
 
 bool setting_enabled(const char *key) {
@@ -250,6 +267,9 @@ bool settings_get(void *, const char *key, int *out) {
     else if (!std::strcmp(key, kFullscreen)) *out = s.fullscreen;
     else if (!std::strcmp(key, kVolume)) *out = s.volume;
     else if (!std::strcmp(key, kMute)) *out = s.mute;
+    else if (!std::strcmp(key, kDeadLeft)) *out = s.deadzone_left;
+    else if (!std::strcmp(key, kDeadRight)) *out = s.deadzone_right;
+    else if (!std::strcmp(key, kRumble)) *out = s.rumble;
     else if (!std::strcmp(key, recomp::key_menu_dim)) *out = s.menu_dim;
     else *out = s.menu_opacity;
     return true;
@@ -265,6 +285,9 @@ bool settings_set(void *, const char *key, int value) {
     else if (!std::strcmp(key, kFullscreen)) s.fullscreen = value != 0;
     else if (!std::strcmp(key, kVolume)) s.volume = std::clamp(value, 0, 100);
     else if (!std::strcmp(key, kMute)) s.mute = value != 0;
+    else if (!std::strcmp(key, kDeadLeft)) s.deadzone_left = std::clamp(value, 0, 50);
+    else if (!std::strcmp(key, kDeadRight)) s.deadzone_right = std::clamp(value, 0, 50);
+    else if (!std::strcmp(key, kRumble)) s.rumble = std::clamp(value, 0, 100);
     else if (!std::strcmp(key, recomp::key_menu_dim)) s.menu_dim = std::clamp(value, 0, 100);
     else s.menu_opacity = std::clamp(value, 0, 100);
     g.host.set(s);
@@ -305,6 +328,164 @@ constexpr std::size_t kSettingsRows = 5;
 
 recomp::Menu *current_menu() { return g.main_visible ? g.main_menu : g.game_menu; }
 
+// ---- the Controls pages, the same rows in both menus
+
+bool is_pointer(const SDL_Event &e);
+
+int key_rows() { return std::min(static_cast<int>(g.input.key_labels.size()), kMaxKeyRows); }
+int pad_rows() { return std::min(static_cast<int>(g.input.pad_labels.size()), kMaxPadRows); }
+
+// The row a Controls key names, or -1.
+int input_row(const char *key, const char *prefix, int rows) {
+    const std::size_t n = std::strlen(prefix);
+    if (std::strncmp(key, prefix, n)) return -1;
+    const int row = std::atoi(key + n);
+    return row >= 0 && row < rows ? row : -1;
+}
+
+void refresh_input_text() {
+    for (int i = 0; i < key_rows(); ++i)
+        std::snprintf(g.key_labels[i], sizeof g.key_labels[i], "%s: %s", g.input.key_labels[i].c_str(),
+                      g.input.key_text ? g.input.key_text(i).c_str() : "");
+    for (int i = 0; i < pad_rows(); ++i)
+        std::snprintf(g.pad_labels[i], sizeof g.pad_labels[i], "%s: %s", g.input.pad_labels[i].c_str(),
+                      g.input.pad_text ? g.input.pad_text(i).c_str() : "");
+}
+
+void controls_rows(std::vector<recomp::Row> &rows) {
+    static const char *const key_desc = "Enter: press the new key. Delete: clear it.";
+    static const char *const pad_desc = "Enter: press the new button or trigger. Delete: clear it.";
+    refresh_input_text();
+    for (int i = 0; i < key_rows(); ++i) {
+        std::snprintf(g.key_ids[i], sizeof g.key_ids[i], "%s%d", kKeyRow, i);
+        rows.push_back({g.key_ids[i], "Controls/Keyboard", g.key_labels[i], key_desc, recomp::RowKind::action});
+    }
+    if (key_rows())
+        rows.push_back({kResetKeys, "Controls/Keyboard", "Reset keyboard", "Every key back to its default. Press twice.", recomp::RowKind::action});
+    for (int i = 0; i < pad_rows(); ++i) {
+        std::snprintf(g.pad_ids[i], sizeof g.pad_ids[i], "%s%d", kPadRow, i);
+        rows.push_back({g.pad_ids[i], "Controls/Controller", g.pad_labels[i], pad_desc, recomp::RowKind::action});
+    }
+    if (pad_rows())
+        rows.push_back({kResetPad, "Controls/Controller", "Reset controller", "Every button back to its default. Press twice.", recomp::RowKind::action});
+    recomp::Row dead_left{kDeadLeft, "Controls", "Left stick deadzone", "Stick travel the game ignores, in percent.", recomp::RowKind::number};
+    dead_left.maximum = 50;
+    dead_left.step = 5;
+    recomp::Row dead_right = dead_left;
+    dead_right.key = kDeadRight;
+    dead_right.label = "Right stick deadzone";
+    recomp::Row rumble{kRumble, "Controls", "Vibration", "How strongly the controller vibrates, in percent.", recomp::RowKind::number};
+    rumble.maximum = 100;
+    rumble.step = 10;
+    rows.push_back(dead_left);
+    rows.push_back(dead_right);
+    rows.push_back(rumble);
+}
+
+bool controls_enabled(const char *key, bool &enabled) {
+    if (!std::strcmp(key, kResetKeys) || input_row(key, kKeyRow, key_rows()) >= 0) return enabled = g.input.bind_key != nullptr, true;
+    if (!std::strcmp(key, kResetPad) || input_row(key, kPadRow, pad_rows()) >= 0) return enabled = g.input.bind_pad != nullptr, true;
+    return false;
+}
+
+void start_binding(int kind, int row) {
+    g.bind_kind = kind;
+    g.bind_row = row;
+    g.bind_since = SDL_GetTicks64();
+    const std::string &label = kind == 1 ? g.input.key_labels[row] : g.input.pad_labels[row];
+    const std::string title = (kind == 1 ? "Press a key for " : "Press a controller button for ") + label;
+    recomp::set_toast(current_menu(), title.c_str(), "Esc keeps the current one, Delete clears it.");
+    g.toast_until = g.bind_since + kBindWait + 1000;
+    std::fprintf(stderr, "[ui] binding %s row %d\n", kind == 1 ? "key" : "controller", row);
+}
+
+void end_binding(const std::string &title, const std::string &body) {
+    g.bind_kind = 0;
+    std::fprintf(stderr, "[ui] binding done: %s%s%s\n", title.c_str(), body.empty() ? "" : " - ", body.c_str());
+    notify(title, body, 4000);
+}
+
+std::string bind_label(int kind, int row) { return kind == 1 ? g.input.key_labels[row] : g.input.pad_labels[row]; }
+std::string bind_text(int kind, int row) {
+    const auto &text = kind == 1 ? g.input.key_text : g.input.pad_text;
+    return bind_label(kind, row) + ": " + (text ? text(row) : std::string());
+}
+
+void clear_binding(int kind, int row) {
+    if (kind == 1 && g.input.clear_key) g.input.clear_key(row);
+    if (kind == 2 && g.input.clear_pad) g.input.clear_pad(row);
+}
+
+// While a row waits for its input, every key, button and click belongs to it.
+bool binding_event(const SDL_Event &e) {
+    const int kind = g.bind_kind, row = g.bind_row;
+    if (e.type == SDL_KEYDOWN) {
+        if (e.key.repeat) return true;
+        const SDL_Scancode sc = e.key.keysym.scancode;
+        if (sc == SDL_SCANCODE_ESCAPE) {
+            end_binding("Nothing changed", bind_text(kind, row));
+            return true;
+        }
+        if (sc == SDL_SCANCODE_DELETE) {
+            clear_binding(kind, row);
+            end_binding(bind_text(kind, row), "");
+            return true;
+        }
+        if (kind != 1) return true;  // a controller row waits for the controller
+        if (sc == SDL_SCANCODE_F1 || sc == SDL_SCANCODE_F2 || sc == SDL_SCANCODE_F11 || (g.input.key_reserved && g.input.key_reserved(sc))) {
+            const std::string title = std::string(SDL_GetKeyName(SDL_GetKeyFromScancode(sc))) + " is kept for the program";
+            recomp::set_toast(current_menu(), title.c_str(), "Press another key. Esc keeps the current one.");
+            g.bind_since = SDL_GetTicks64();
+            g.toast_until = g.bind_since + kBindWait + 1000;
+            return true;
+        }
+        const std::string note = g.input.bind_key(row, sc);
+        end_binding(bind_text(kind, row), note);
+        return true;
+    }
+    if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+        if (kind == 1) {
+            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B) end_binding("Nothing changed", bind_text(kind, row));
+            return true;
+        }
+        const std::string note = g.input.bind_pad(row, e.cbutton.button);
+        end_binding(bind_text(kind, row), note);
+        return true;
+    }
+    if (e.type == SDL_CONTROLLERAXISMOTION) {
+        const bool trigger = e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+        if (kind == 2 && trigger && e.caxis.value > 16000) {
+            const std::string note = g.input.bind_pad(row, InputHost::kTriggerInput + e.caxis.axis);
+            end_binding(bind_text(kind, row), note);
+        }
+        return true;
+    }
+    return e.type == SDL_KEYUP || e.type == SDL_TEXTINPUT || e.type == SDL_TEXTEDITING || e.type == SDL_CONTROLLERBUTTONUP || is_pointer(e);
+}
+
+// Actions of the Controls rows, in either menu. True: the key was one of them.
+bool controls_action(recomp::Menu *menu, const char *key, bool &done) {
+    int row = input_row(key, kKeyRow, key_rows());
+    if (row >= 0) {
+        if ((done = g.input.bind_key != nullptr)) start_binding(1, row);
+        return true;
+    }
+    row = input_row(key, kPadRow, pad_rows());
+    if (row >= 0) {
+        if ((done = g.input.bind_pad != nullptr)) start_binding(2, row);
+        return true;
+    }
+    const bool keys = !std::strcmp(key, kResetKeys), pad = !std::strcmp(key, kResetPad);
+    if (!keys && !pad) return false;
+    done = false;
+    if (!recomp::confirm(menu, key, "Press again to reset")) return true;
+    if (keys && g.input.reset_keyboard) g.input.reset_keyboard();
+    if (pad && g.input.reset_controller) g.input.reset_controller();
+    notify(keys ? "Keyboard reset" : "Controller reset", "Every control is back to its default.", 4000);
+    done = true;
+    return true;
+}
+
 void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
     const std::uint64_t start = SDL_GetPerformanceCounter();
     if (g.last_frame) {
@@ -327,6 +508,8 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
         io.DisplayFramebufferScale = ImVec2(static_cast<float>(width) / io.DisplaySize.x, static_cast<float>(height) / io.DisplaySize.y);
     ImGui::NewFrame();
     refresh_settings_text();
+    refresh_input_text();
+    if (g.bind_kind && SDL_GetTicks64() - g.bind_since > kBindWait) end_binding("Nothing changed", bind_text(g.bind_kind, g.bind_row));
     if (g.panel) draw_panel(width, height);
     // the menu (or its toast) of the current screen
     recomp::draw(current_menu());
@@ -403,6 +586,7 @@ bool main_enabled(void *, const char *key) {
     if (!std::strcmp(key, kStart)) return g.main.can_play;
     if (!std::strcmp(key, kBrowse)) return g.main.native_dialog;
     if (is_setting(key)) return setting_enabled(key);
+    if (bool enabled; controls_enabled(key, enabled)) return enabled;
     return !std::strcmp(key, kPath) || !std::strcmp(key, kQuit);
 }
 
@@ -421,6 +605,7 @@ bool main_value(void *, const char *key, char *out, std::size_t size) {
 }
 
 bool main_action(void *, const char *key) {
+    if (bool done; controls_action(g.main_menu, key, done)) return done;
     if (!std::strcmp(key, kStart)) {
         if (!g.main.can_play) return false;
         g.action = Action::play;
@@ -474,22 +659,22 @@ void create_main_menu() {
     static const char *const play_path_desc = "Type or paste the path of the disc image.";
     static const char *const mods_desc = "Placeholder. Mod support arrives in a later milestone.";
     static const char *const quit_desc = "Close the program. Press twice.";
-    // the descriptions that change point at strings kept in g
-    static recomp::Row rows[6 + kSettingsRows + 6];
-    std::size_t n = 0;
-    rows[n++] = {kStart, "Play", "Start game", g.start_desc, recomp::RowKind::action};
-    rows[n++] = {kDisc, "Play", "Disc image", g.disc_desc, recomp::RowKind::info};
-    rows[n++] = {kBrowse, "Play", "Choose disc image...", g.browse_desc, recomp::RowKind::action};
-    rows[n++] = {kPath, "Play", "Enter path...", play_path_desc, recomp::RowKind::action};
-    settings_rows(rows + n);
-    n += kSettingsRows;
-    rows[n++] = {kMods, "Mods", "Mods", mods_desc, recomp::RowKind::info};
-    rows[n++] = {kAboutGame, "About", "Game", nullptr, recomp::RowKind::info};
-    rows[n++] = {kAboutId, "About", "Game ID", nullptr, recomp::RowKind::info};
-    rows[n++] = {kAboutVersion, "About", "Version", nullptr, recomp::RowKind::info};
-    rows[n++] = {kAboutStorage, "About", "Saved in", g.storage_desc, recomp::RowKind::info};
-    rows[n++] = {kAboutLicenses, "About", "Licenses", licenses_desc, recomp::RowKind::info};
-    rows[n++] = {kQuit, "Exit", "Quit", quit_desc, recomp::RowKind::action};
+    // the descriptions that change point at strings kept in g; the menu copies the rows
+    std::vector<recomp::Row> rows;
+    rows.push_back({kStart, "Play", "Start game", g.start_desc, recomp::RowKind::action});
+    rows.push_back({kDisc, "Play", "Disc image", g.disc_desc, recomp::RowKind::info});
+    rows.push_back({kBrowse, "Play", "Choose disc image...", g.browse_desc, recomp::RowKind::action});
+    rows.push_back({kPath, "Play", "Enter path...", play_path_desc, recomp::RowKind::action});
+    rows.resize(rows.size() + kSettingsRows);
+    settings_rows(rows.data() + rows.size() - kSettingsRows);
+    controls_rows(rows);
+    rows.push_back({kMods, "Mods", "Mods", mods_desc, recomp::RowKind::info});
+    rows.push_back({kAboutGame, "About", "Game", nullptr, recomp::RowKind::info});
+    rows.push_back({kAboutId, "About", "Game ID", nullptr, recomp::RowKind::info});
+    rows.push_back({kAboutVersion, "About", "Version", nullptr, recomp::RowKind::info});
+    rows.push_back({kAboutStorage, "About", "Saved in", g.storage_desc, recomp::RowKind::info});
+    rows.push_back({kAboutLicenses, "About", "Licenses", licenses_desc, recomp::RowKind::info});
+    rows.push_back({kQuit, "Exit", "Quit", quit_desc, recomp::RowKind::action});
     recomp::Hooks hooks;
     hooks.enabled = main_enabled;
     hooks.value = main_value;
@@ -499,17 +684,19 @@ void create_main_menu() {
     hooks.visibility = main_visibility;
     const std::string subtitle = g.app.subtitle.empty() ? g.app.game_id : g.app.subtitle;
     refresh_settings_text();
-    g.main_menu = recomp::create_menu({g.app.title.c_str(), subtitle.c_str(), g.app.theme.c_str()}, rows, n, hooks);
+    g.main_menu = recomp::create_menu({g.app.title.c_str(), subtitle.c_str(), g.app.theme.c_str()}, rows.data(), rows.size(), hooks);
 }
 
 // ---- the in-game menu
 
 bool game_enabled(void *, const char *key) {
     if (is_setting(key)) return setting_enabled(key);
+    if (bool enabled; controls_enabled(key, enabled)) return enabled;
     return std::strcmp(key, kReturnUnsaved) != 0 || g.return_failed;
 }
 
 bool game_action(void *, const char *key) {
+    if (bool done; controls_action(g.game_menu, key, done)) return done;
     if (!std::strcmp(key, recomp::key_return_to_menu)) {
         g.action = Action::return_to_menu;
         return true;
@@ -533,10 +720,11 @@ void game_visibility(void *, bool open) {
 }
 
 void create_game_menu() {
-    static recomp::Row extra[kSettingsRows + 1];
-    settings_rows(extra);
-    extra[kSettingsRows] = {kReturnUnsaved, "System", "Return without saving",
-                            "Only after a failed save: go back to the main menu without the latest memory card changes.", recomp::RowKind::action};
+    std::vector<recomp::Row> extra(kSettingsRows);
+    settings_rows(extra.data());
+    controls_rows(extra);
+    extra.push_back({kReturnUnsaved, "System", "Return without saving",
+                     "Only after a failed save: go back to the main menu without the latest memory card changes.", recomp::RowKind::action});
     recomp::Hooks hooks;
     hooks.enabled = game_enabled;
     hooks.action = game_action;
@@ -544,7 +732,25 @@ void create_game_menu() {
     hooks.get_int = settings_get;
     hooks.set_int = settings_set;
     refresh_settings_text();
-    g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused", g.app.theme.c_str()}, extra, kSettingsRows + 1, hooks);
+    g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused", g.app.theme.c_str()}, extra.data(), extra.size(), hooks);
+}
+
+// The menus again, with the rows they show now: the in-game menu at once (unless it is open),
+// the main menu when it is next shown.
+void rebuild_menus() {
+    if (g.game_menu && !recomp::is_open(g.game_menu)) {
+        recomp::destroy(g.game_menu);
+        g.game_menu = nullptr;
+        create_game_menu();
+        if (g.host.get) {
+            const Settings s = g.host.get();
+            recomp::set_backdrop(g.game_menu, s.menu_dim, s.menu_opacity);
+        }
+    }
+    if (g.main_menu && !g.main_visible) {
+        recomp::destroy(g.main_menu);
+        g.main_menu = nullptr;
+    }
 }
 
 }
@@ -622,6 +828,7 @@ bool handle_event(const SDL_Event &e) {
         else if (e.type == SDL_TEXTINPUT)
             std::fprintf(stderr, "[ui] trace text \"%s\"\n", e.text.text);
     }
+    if (g.bind_kind) return binding_event(e);
     // the path dialog takes everything that is input, F11 aside
     if (g.path_open) {
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11) return false;
@@ -642,6 +849,17 @@ bool handle_event(const SDL_Event &e) {
     }
     recomp::Menu *menu = g.main_visible ? g.main_menu : (recomp::is_open(g.game_menu) ? g.game_menu : nullptr);
     if (menu) {
+        // Delete clears the binding of the Controls row the selection is on
+        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_DELETE && !e.key.repeat) {
+            if (const char *key = recomp::selected_key(menu)) {
+                const int k = input_row(key, kKeyRow, key_rows()), p = input_row(key, kPadRow, pad_rows());
+                if (k >= 0 || p >= 0) {
+                    clear_binding(k >= 0 ? 1 : 2, k >= 0 ? k : p);
+                    notify(bind_text(k >= 0 ? 1 : 2, k >= 0 ? k : p), "", 3000);
+                    return true;
+                }
+            }
+        }
         if (menu_key(menu, e) || menu_button(menu, e)) return true;
         // the mouse works the open menu through ImGui (its rows are ImGui selectables)
         if (is_pointer(e)) {
@@ -675,16 +893,16 @@ void set_app_info(const AppInfo &info) {
     g.app = info;
     refresh_main_text();
     // the in-game menu was made at init with the default title: make it again with the game's
-    if (g.game_menu && !recomp::is_open(g.game_menu)) {
-        recomp::destroy(g.game_menu);
-        g.game_menu = nullptr;
-        create_game_menu();
-        if (g.host.get) {
-            const Settings s = g.host.get();
-            recomp::set_backdrop(g.game_menu, s.menu_dim, s.menu_opacity);
-        }
-    }
+    rebuild_menus();
 }
+
+void set_input_host(InputHost host) {
+    g.input = std::move(host);
+    g.bind_kind = 0;
+    rebuild_menus();
+}
+
+bool binding() { return g.bind_kind != 0; }
 
 void set_settings_host(SettingsHost host) {
     g.host = std::move(host);

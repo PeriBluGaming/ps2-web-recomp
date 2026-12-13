@@ -43,33 +43,8 @@ enum Button : std::uint16_t {
     kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15,
 };
 
-struct KeyBinding {
-    SDL_Scancode key;
-    std::uint16_t button;
-};
-
-constexpr KeyBinding kKeys[] = {
-    {SDL_SCANCODE_UP, kUp},         {SDL_SCANCODE_DOWN, kDown},     {SDL_SCANCODE_LEFT, kLeft},
-    {SDL_SCANCODE_RIGHT, kRight},   {SDL_SCANCODE_Z, kCross},       {SDL_SCANCODE_X, kCircle},
-    {SDL_SCANCODE_A, kSquare},      {SDL_SCANCODE_S, kTriangle},    {SDL_SCANCODE_Q, kL1},
-    {SDL_SCANCODE_W, kR1},          {SDL_SCANCODE_1, kL2},          {SDL_SCANCODE_2, kR2},
-    {SDL_SCANCODE_RETURN, kStart},  {SDL_SCANCODE_BACKSPACE, kSelect},
-};
-
-struct PadBinding {
-    SDL_GameControllerButton button;
-    std::uint16_t mask;
-};
-
-constexpr PadBinding kPadButtons[] = {
-    {SDL_CONTROLLER_BUTTON_A, kCross},          {SDL_CONTROLLER_BUTTON_B, kCircle},
-    {SDL_CONTROLLER_BUTTON_X, kSquare},         {SDL_CONTROLLER_BUTTON_Y, kTriangle},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, kL1},  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kR1},
-    {SDL_CONTROLLER_BUTTON_LEFTSTICK, kL3},     {SDL_CONTROLLER_BUTTON_RIGHTSTICK, kR3},
-    {SDL_CONTROLLER_BUTTON_BACK, kSelect},      {SDL_CONTROLLER_BUTTON_START, kStart},
-    {SDL_CONTROLLER_BUTTON_DPAD_UP, kUp},       {SDL_CONTROLLER_BUTTON_DPAD_DOWN, kDown},
-    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, kLeft},   {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, kRight},
-};
+// What keys and controller inputs do on the pad (input_map.hpp); control c is button bit c.
+input::Map g_input = input::defaults();
 
 SDL_Window *g_window = nullptr;
 SDL_Renderer *g_renderer = nullptr;
@@ -148,9 +123,25 @@ bool attach_gpu() {
     return ps2::attach_window(target);
 }
 
-std::uint8_t axis(SDL_GameController *pad, SDL_GameControllerAxis a) {
-    const int v = SDL_GameControllerGetAxis(pad, a);
-    return static_cast<std::uint8_t>(std::clamp((v + 32768) >> 8, 0, 255));
+std::uint8_t axis_byte(int v) { return static_cast<std::uint8_t>(std::clamp((v + 32768) >> 8, 0, 255)); }
+
+// A stick's two axes with the player's deadzone: inside it the stick rests, outside it the rest of
+// the way is stretched over the full range, the same in every direction.
+void stick(SDL_GameController *pad, SDL_GameControllerAxis ax, SDL_GameControllerAxis ay, int deadzone, std::uint8_t &x, std::uint8_t &y) {
+    int vx = SDL_GameControllerGetAxis(pad, ax), vy = SDL_GameControllerGetAxis(pad, ay);
+    if (deadzone > 0) {
+        const double length = std::sqrt(static_cast<double>(vx) * vx + static_cast<double>(vy) * vy);
+        const double dead = 32767.0 * std::min(deadzone, 90) / 100.0;
+        if (length <= dead) {
+            vx = vy = 0;
+        } else {
+            const double scale = std::min(32767.0, (length - dead) * 32767.0 / (32767.0 - dead)) / length;
+            vx = static_cast<int>(std::lround(vx * scale));
+            vy = static_cast<int>(std::lround(vy * scale));
+        }
+    }
+    if (x == 0x80) x = axis_byte(vx);
+    if (y == 0x80) y = axis_byte(vy);
 }
 
 void rumble(int port) {
@@ -160,14 +151,15 @@ void rumble(int port) {
     SDL_GameController *pad = g_pads[port];
     if (!pad) return;
     const std::uint16_t motors = ps2::pad_rumble(port);
-    const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
-    const bool weak = motors & 1u;
+    const double level = std::clamp(g_input.rumble, 0, 100) / 100.0;
+    const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0) * level;
+    const bool weak = (motors & 1u) && level > 0.0;
     const Uint32 now = SDL_GetTicks();
     if (std::fabs(strong - last_strong[port]) <= 0.08 && weak == last_weak[port] && (!(strong > 0.0 || weak) || now - sent[port] < 100)) return;
     last_strong[port] = strong;
     last_weak[port] = weak;
     sent[port] = now;
-    SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * 65535.0), weak ? 0xFFFF : 0, strong > 0.0 || weak ? 200 : 0);
+    SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * 65535.0), weak ? static_cast<Uint16>(65535.0 * level) : 0, strong > 0.0 || weak ? 200 : 0);
 }
 
 // a new controller takes the first free port, the second one plugs in player 2
@@ -225,32 +217,43 @@ void poll_port(int port) {
     // while the UI holds the keyboard or the controllers the game sees them released
     if (port == 0 && !ui_keyboard()) {
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-        for (const KeyBinding &b : kKeys)
-            if (keys[b.key] && !g_ui_keys[b.key]) pressed |= b.button;
-        if (keys[SDL_SCANCODE_J]) lx = 0x00;
-        if (keys[SDL_SCANCODE_L]) lx = 0xFF;
-        if (keys[SDL_SCANCODE_I]) ly = 0x00;
-        if (keys[SDL_SCANCODE_K]) ly = 0xFF;
-        if (keys[SDL_SCANCODE_4] || keys[SDL_SCANCODE_KP_4]) rx = 0x00;
-        if (keys[SDL_SCANCODE_6] || keys[SDL_SCANCODE_KP_6]) rx = 0xFF;
-        if (keys[SDL_SCANCODE_8] || keys[SDL_SCANCODE_KP_8]) ry = 0x00;
-        if (keys[SDL_SCANCODE_5] || keys[SDL_SCANCODE_KP_5]) ry = 0xFF;
+        const auto held = [&](int c) {
+            for (int k : g_input.keys[c])
+                if (keys[k] && !g_ui_keys[k]) return true;
+            return false;
+        };
+        for (int c = 0; c < input::kPadControls; ++c)
+            if (held(c)) pressed |= static_cast<std::uint16_t>(1u << c);
+        // the sticks' directions, the later one winning when both of a pair are held
+        if (held(input::kLeftStickLeft)) lx = 0x00;
+        if (held(input::kLeftStickRight)) lx = 0xFF;
+        if (held(input::kLeftStickUp)) ly = 0x00;
+        if (held(input::kLeftStickDown)) ly = 0xFF;
+        if (held(input::kRightStickLeft)) rx = 0x00;
+        if (held(input::kRightStickRight)) rx = 0xFF;
+        if (held(input::kRightStickUp)) ry = 0x00;
+        if (held(input::kRightStickDown)) ry = 0xFF;
     }
     if (pad && !ui_pads()) {
-        for (const PadBinding &b : kPadButtons)
-            if (SDL_GameControllerGetButton(pad, b.button) && !g_ui_buttons[port][b.button]) pressed |= b.mask;
-        const auto trigger = [&](SDL_GameControllerAxis a, std::uint16_t bit, std::uint8_t &pressure) {
-            const int v = SDL_GameControllerGetAxis(pad, a);
-            if (v <= 2000 || (pressed & bit)) return;
+        // buttons first, then the triggers: a trigger's pressure counts only when no button holds its bit
+        for (int c = 0; c < input::kPadControls; ++c) {
+            const int b = g_input.pad[c];
+            if (b >= 0 && b < input::kTrigger && SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(b)) && !g_ui_buttons[port][b])
+                pressed |= static_cast<std::uint16_t>(1u << c);
+        }
+        for (int c = 0; c < input::kPadControls; ++c) {
+            const int b = g_input.pad[c];
+            const std::uint16_t bit = static_cast<std::uint16_t>(1u << c);
+            if (b < input::kTrigger || (pressed & bit)) continue;
+            const int v = SDL_GameControllerGetAxis(pad, static_cast<SDL_GameControllerAxis>(b - input::kTrigger));
+            if (v <= 2000) continue;
             pressed |= bit;
-            pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
-        };
-        trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, kL2, l2);
-        trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
-        if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);
-        if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
-        if (rx == 0x80) rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
-        if (ry == 0x80) ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
+            const std::uint8_t pressure = static_cast<std::uint8_t>(std::max(1, v * 255 / 32767));
+            if (bit == kL2) l2 = pressure;
+            else if (bit == kR2) r2 = pressure;
+        }
+        stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, g_input.deadzone[0], lx, ly);
+        stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, g_input.deadzone[1], rx, ry);
     }
     rumble(port);
     static std::uint64_t last[2] = {~0ull, ~0ull};
@@ -785,15 +788,22 @@ bool start_window() {
                 run.fullscreen = window_state().fullscreen;
                 return run;
             };
+            run.deadzone_left = g_input.deadzone[0];
+            run.deadzone_right = g_input.deadzone[1];
+            run.rumble = g_input.rumble;
             host.set = [](const ps2ui::Settings &s) {
                 set_fullscreen(s.fullscreen);
                 const float v = static_cast<float>(s.volume) / 100.0f;
                 set_audio_volume(s.mute ? 0.0f : v * v);
+                g_input.deadzone[0] = s.deadzone_left;
+                g_input.deadzone[1] = s.deadzone_right;
+                g_input.rumble = s.rumble;
                 run = s;
             };
             host.running_scale = run.render_scale;
             host.scale_lock = host.widescreen_lock = "Set on the command line for this run.";
             ps2ui::set_settings_host(std::move(host));
+            set_ui_input_host({});
         }
     }
 #endif
@@ -829,6 +839,62 @@ void set_fullscreen(bool fullscreen) {
     SDL_ShowCursor(fullscreen ? SDL_DISABLE : SDL_ENABLE);
     std::fprintf(stderr, "[window] fullscreen %s\n", fullscreen ? "on" : "off");
 }
+
+void set_input_map(const input::Map &map) { g_input = map; }
+
+#ifdef PS2_UI
+namespace {
+// the Controls pages' order: the face buttons first, as a player looks for them
+constexpr int kMenuOrder[input::kControls] = {14, 13, 15, 12, 10, 11, 8, 9, 1, 2, 3, 0, 4, 6, 7, 5, 16, 17, 18, 19, 20, 21, 22, 23};
+}
+
+void set_ui_input_host(std::function<void()> changed) {
+    static std::function<void()> on_change;
+    on_change = std::move(changed);
+    const auto done = [] {
+        if (on_change) on_change();
+    };
+    ps2ui::InputHost h;
+    for (int c : kMenuOrder) {
+        h.key_labels.push_back(input::control_label(c));
+        if (c < input::kPadControls) h.pad_labels.push_back(input::control_label(c));
+    }
+    h.key_text = [](int row) { return input::keys_text(g_input, kMenuOrder[row]); };
+    h.pad_text = [](int row) { return input::pad_text(g_input, kMenuOrder[row]); };
+    h.key_reserved = input::reserved_key;
+    h.bind_key = [done](int row, int scancode) {
+        const std::string note = input::bind_key(g_input, kMenuOrder[row], scancode);
+        done();
+        return note;
+    };
+    h.bind_pad = [done](int row, int in) {
+        const std::string note = input::bind_pad(g_input, kMenuOrder[row], in);
+        done();
+        return note;
+    };
+    h.clear_key = [done](int row) {
+        g_input.keys[kMenuOrder[row]].clear();
+        done();
+    };
+    h.clear_pad = [done](int row) {
+        g_input.pad[kMenuOrder[row]] = input::kNone;
+        done();
+    };
+    h.reset_keyboard = [done] {
+        const input::Map d = input::defaults();
+        for (int c = 0; c < input::kControls; ++c) g_input.keys[c] = d.keys[c];
+        done();
+    };
+    h.reset_controller = [done] {
+        const input::Map d = input::defaults();
+        std::copy(std::begin(d.pad), std::end(d.pad), std::begin(g_input.pad));
+        done();
+    };
+    ps2ui::set_input_host(std::move(h));
+}
+#endif
+
+const input::Map &input_map() { return g_input; }
 
 void set_audio_volume(float volume) {
     g_volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);

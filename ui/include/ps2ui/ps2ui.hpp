@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 union SDL_Event;
 struct SDL_Window;
@@ -53,6 +54,8 @@ struct Settings {
     int volume = 100;         // percent
     bool mute = false;
     int menu_dim = 60, menu_opacity = 100;  // percent
+    int deadzone_left = 0, deadzone_right = 0;  // percent of a stick's travel, 0 to 50
+    int rumble = 100;                           // percent
 };
 
 struct SettingsHost {
@@ -62,6 +65,21 @@ struct SettingsHost {
     // not empty: the value was set elsewhere for this run (command line, environment); the row
     // shows this text and cannot be changed
     std::string scale_lock, widescreen_lock;
+};
+
+// The Controls pages: one row per control, in the order given here. The rows are the host's
+// business through these calls; a row is a number, from 0. A bind returns a note for the player
+// (another control lost the input), or nothing. Keyboard inputs are SDL scancodes, controller
+// inputs SDL controller buttons or kTriggerInput plus a trigger's SDL axis.
+struct InputHost {
+    static constexpr int kTriggerInput = 100;
+    std::vector<std::string> key_labels, pad_labels;
+    std::function<std::string(int row)> key_text, pad_text;  // the current binding, for a person
+    std::function<bool(int scancode)> key_reserved;          // keys the program keeps for itself
+    std::function<std::string(int row, int scancode)> bind_key;
+    std::function<std::string(int row, int input)> bind_pad;
+    std::function<void(int row)> clear_key, clear_pad;
+    std::function<void()> reset_keyboard, reset_controller;
 };
 
 enum class Action {
@@ -90,6 +108,10 @@ bool captures_pads();
 void set_app_info(const AppInfo &info);
 // Without a host the settings rows are shown but cannot be used.
 void set_settings_host(SettingsHost host);
+// The Controls pages; the menus are made again with its rows, so set it before showing them.
+void set_input_host(InputHost host);
+// True while a Controls row waits for the key or button to bind.
+bool binding();
 void show_main_menu();
 void hide_main_menu();
 bool main_menu_visible();

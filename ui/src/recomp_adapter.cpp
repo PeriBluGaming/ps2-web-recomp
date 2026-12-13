@@ -228,6 +228,13 @@ void set_toast(Menu *m, const char *title, const char *body) {
     if (m) recomp_runtime_ui_set_toast(m->ui, title, body);
 }
 
+const char *selected_key(Menu *m) {
+    if (!m || !recomp_runtime_ui_is_open(m->ui)) return nullptr;
+    RecompRuntimeUiRowView view{};
+    if (!recomp_runtime_ui_view_row(m->ui, recomp_runtime_ui_view_selected_row(m->ui), &view) || !view.item) return nullptr;
+    return view.item->key;
+}
+
 void set_backdrop(Menu *m, int dim, int opacity) {
     if (!m) return;
     m->dim = dim;

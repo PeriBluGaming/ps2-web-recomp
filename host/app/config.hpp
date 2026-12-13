@@ -10,8 +10,13 @@
 //     "window": { "width": 1280, "height": 720, "fullscreen": false },
 //     "graphics": { "render_scale": 2, "widescreen": true },
 //     "audio": { "volume": 100, "mute": false },
-//     "menu": { "dim": 60, "opacity": 100 }
+//     "menu": { "dim": 60, "opacity": 100 },
+//     "input": { "keyboard": { "cross": ["Z"], ... }, "controller": { "cross": "a", ... },
+//                "deadzone_left": 0, "deadzone_right": 0, "rumble": 100 }
 //   }
+//
+// The input bindings name controls and inputs (SDL's key and controller names); a control that is
+// not listed keeps its default binding, an empty list or name means it has none.
 //
 // Memory card paths are relative to the game's memory card folder unless absolute. Keys this
 // version does not know are kept when the file is written again, so a later, fuller configuration
@@ -21,6 +26,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -28,6 +34,7 @@ namespace app {
 
 constexpr int kConfigFormat = 1;
 constexpr int kMaxRenderScale = 3;
+constexpr int kMaxDeadzone = 50;
 
 struct Config {
     std::string disc_path;
@@ -39,6 +46,10 @@ struct Config {
     int volume = 100;       // percent
     bool mute = false;
     int menu_dim = 60, menu_opacity = 100;  // the in-game menu's backdrop, percent
+    std::map<std::string, std::vector<std::string>> keyboard;  // control -> key names
+    std::map<std::string, std::string> controller;              // control -> controller input name
+    int deadzone_left = 0, deadzone_right = 0;  // percent of the stick's travel, 0 to kMaxDeadzone
+    int rumble = 100;                           // percent
     nlohmann::json document = nlohmann::json::object();  // everything read, unknown keys included
 };
 

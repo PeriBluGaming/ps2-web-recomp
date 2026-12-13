@@ -119,6 +119,31 @@ int main() {
     check(r.defaulted.size() == 6 && c.render_scale == 1 && !c.widescreen && c.volume == 100 && !c.mute && c.menu_dim == 60 && c.menu_opacity == 100,
           "unusable settings fall back one by one");
 
+    // the input bindings: absent means the defaults, listed controls are kept as written
+    r = app::load_config(file, id, c);
+    check(c.keyboard.empty() && c.controller.empty() && c.deadzone_left == 0 && c.deadzone_right == 0 && c.rumble == 100, "input defaults when absent");
+    c.keyboard["cross"] = {"Space", "Z"};
+    c.keyboard["circle"] = {};
+    c.controller["cross"] = "b";
+    c.controller["l2"] = "lefttrigger";
+    c.deadzone_left = 15;
+    c.deadzone_right = 50;
+    c.rumble = 40;
+    check(app::save_config(file, id, c, error), "bindings are saved");
+    r = app::load_config(file, id, again);
+    check(r.defaulted.empty() && again.keyboard == c.keyboard && again.controller == c.controller && again.deadzone_left == 15 &&
+              again.deadzone_right == 50 && again.rumble == 40,
+          "and load again");
+    write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "input": {"keyboard": {"cross": "X", "circle": [1], "square": 5},
+                         "controller": {"cross": 3, "circle": "a"}, "deadzone_left": 51, "deadzone_right": -1, "rumble": "full"}})");
+    r = app::load_config(file, id, c);
+    check(r.defaulted.size() == 6 && c.keyboard.size() == 1 && c.keyboard["cross"] == std::vector<std::string>{"X"} && c.controller.size() == 1 &&
+              c.deadzone_left == 0 && c.deadzone_right == 0 && c.rumble == 100,
+          "unusable bindings fall back one by one");
+    write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "input": {"keyboard": [], "controller": "a"}})");
+    r = app::load_config(file, id, c);
+    check(r.defaulted.size() == 2 && c.keyboard.empty() && c.controller.empty(), "binding groups of the wrong type");
+
     // unusable values fall back to their defaults, one by one
     write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "disc": {"path": 42},
                          "memcards": {"slot1": ""}, "window": {"width": 99999, "height": "big", "fullscreen": "yes"}})");
