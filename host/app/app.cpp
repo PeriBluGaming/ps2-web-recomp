@@ -294,7 +294,9 @@ int run_main_menu() {
         [](bool to_menu) {
             if (!to_menu) return;
             std::string error;
-            if (!relaunch({"--menu"}, error))
+            std::vector<std::string> args{"--menu"};
+            if (ps2::g_options.widescreen) args.push_back("--widescreen");
+            if (!relaunch(args, error))
                 message_box("Cannot return to the main menu", "The game was closed, but the program could not start again: " + error +
                                                                   "\nYour memory card and settings were saved. Please start the program again.");
         });

@@ -27,6 +27,8 @@ cmake -S . -B build/native-<name>-ui -G Ninja -DCMAKE_BUILD_TYPE=Release `
 ninja -C build/native-<name>-ui ps2run
 ```
 
+`python scripts/port.py <name> <game.iso> --ui --title "<name shown in the menu>"` builds the same runner in `build/native-<name>-ui` next to `build/native-<name>`.
+
 The web build (`ps2web`) and a runner without SDL2 never include the UI, whatever `PS2_UI` says.
 
 | CMake option | Default | Effect |
@@ -45,6 +47,7 @@ line, the file dialog and drag and drop alike.
 | Key or variable | Effect |
 |---|---|
 | `ps2run` or `ps2run --menu` | the main menu (UI builds); any other arguments start the game from the command line as before |
+| `ps2run --menu --widescreen` | the main menu; the game started from it runs in 16:9 as with `--widescreen` on the command line, also after returning to the main menu |
 | F2 | in the game: open or close the in-game menu (arrows, Enter, Esc; D-pad, A, B on a controller); the open menu pauses the game |
 | Esc | in the main menu: back; at the top, Esc twice within 3 seconds quits |
 | F11 | fullscreen on or off, also while a menu is open |

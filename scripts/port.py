@@ -25,6 +25,10 @@ options:
   --pnach FILE       apply a PCSX2 patch file, repeatable
   --pnach-section S  also apply the patches under [S] in those files
   --state FILE       start the exploring runs from this snapshot (.gz is fine)
+  --title TEXT       name the main menu of a UI build shows (default: the game id)
+  --ui               also build build/native-<name>-ui, which opens a main menu
+                     when started without arguments (needs the submodules
+                     third_party/imgui, json and nfd)
 """
 import argparse
 import glob
@@ -199,11 +203,23 @@ def cache_value(build, key):
     return None
 
 
-def build_native(native, generated, game_flags):
+def ui_args():
+    """What a UI build needs besides cmake_args(): the C compiler next to clang++ for recomp-ui's C files."""
+    missing = [m for m in ('imgui', 'json', 'nfd') if not os.path.isdir(os.path.join(ROOT, 'third_party', m)) or not os.listdir(os.path.join(ROOT, 'third_party', m))]
+    if missing and run(['git', '-C', ROOT, 'submodule', 'update', '--init', *['third_party/' + m for m in missing]]).returncode != 0:
+        fail('the UI needs the submodules ' + ', '.join('third_party/' + m for m in missing))
+    args = ['-DPS2_UI=ON']
+    cc = os.path.join(os.path.dirname(find_cxx()[0]), 'clang' + EXE)
+    if os.path.isfile(cc):
+        args.append('-DCMAKE_C_COMPILER=' + cmake_path(cc))
+    return args
+
+
+def build_native(native, generated, game_flags, ui=False):
     cmake = find_cmake()
     if not os.path.isfile(os.path.join(native, 'build.ninja')):
         configure = [cmake, '-S', ROOT, '-B', native, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', *cmake_args(),
-                     '-DPS2_GENERATED=' + cmake_path(generated), '-DPS2_GAME_FLAGS=' + game_flags]
+                     '-DPS2_GENERATED=' + cmake_path(generated), '-DPS2_GAME_FLAGS=' + game_flags, *(ui_args() if ui else [])]
         if run(configure, stdout=subprocess.DEVNULL).returncode != 0:
             fail('cmake could not configure ' + native)
     elif cache_value(native, 'PS2_GAME_FLAGS') != game_flags:
@@ -290,6 +306,7 @@ def main():
     parser.add_argument('--pnach-section', action='append', default=[])
     parser.add_argument('--state')
     parser.add_argument('--title', default='', help='name the main menu of a UI build shows (default: the game id)')
+    parser.add_argument('--ui', action='store_true', help='also build build/native-<name>-ui with the main menu')
     args = parser.parse_args()
 
     presses = args.press or ['300:start'] + ['%d:cross' % f for f in range(600, args.frames, 300)]
@@ -463,6 +480,11 @@ def main():
         play += ['--patches', os.path.relpath(os.path.join(game, 'patches.txt'), ROOT)]
     print()
     print('Play it natively:  ' + (subprocess.list2cmdline(play) if WINDOWS else shlex.join(play)))
+    if args.ui:
+        step('building the runner with the main menu')
+        build_native(native + '-ui', generated, game_flags, ui=True)
+        menu = os.path.relpath(os.path.join(native + '-ui', 'ps2run' + EXE), ROOT)
+        print('With the main menu: ' + menu + ' (choose the disc image there)')
 
 
 if __name__ == '__main__':
