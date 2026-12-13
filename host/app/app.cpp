@@ -5,6 +5,7 @@
 #include "mods.hpp"
 #include "paths.hpp"
 #include "relaunch.hpp"
+#include "save_states.hpp"
 
 #include "../window.hpp"
 
@@ -46,6 +47,8 @@ struct App {
     int running_scale = 1;  // the renderer's resolution in this run
     bool scale_locked = false;
     mods::Found mods;       // the mods found at the start
+    mods::Found cheats;     // the cheats found when the game starts (patch group n + 1: cheats.mods[n])
+    std::uint64_t cheats_on = 0;
 };
 
 std::string file_name(const std::string &path) {
@@ -290,6 +293,88 @@ void apply_mods(const App &a) {
     ps2::g_options.patches.insert(ps2::g_options.patches.end(), patches.begin(), patches.end());
 }
 
+std::string cheats_folder(const App &a) { return ps2::files::utf8(ps2::files::native(a.storage.config_dir) / "cheats"); }
+
+// Cheats: PCSX2 patch files in a cheats folder next to the program (the port's) and in the
+// player's; each [section] is a switch on the in-game menu's Cheats page that works at once. Their
+// patches go into the game's patch list as switchable groups, written every frame while on. Off
+// when a game starts.
+void start_cheats(App &a) {
+    std::uint32_t crc = 0;
+    if (a.report.result == dc::Result::ok && !a.report.executable.empty()) crc = mods::program_crc(a.report.executable);
+    a.cheats = mods::scan({{ps2::files::utf8(ps2::files::native(executable_dir()) / "cheats"), false}, {cheats_folder(a), true}}, a.manifest.game_id,
+                          crc, [](std::uint32_t address) { return ps2::translated_address(address); });
+    a.cheats_on = 0;
+    ps2::set_patch_groups(0);
+    ps2ui::ModsHost host;
+    std::size_t group = 0;
+    for (mods::Mod &m : a.cheats.mods) {
+        std::string text = m.description;
+        const bool usable = !m.code && group < 64;
+        if (m.code) text += std::string(text.empty() ? "" : " ") + "It changes the game's code, which takes effect only in a port translated again with it.";
+        else if (!usable) text += std::string(text.empty() ? "" : " ") + "More than 64 cheats: this one is left out.";
+        if (usable) {
+            ++group;
+            for (ps2::Patch p : m.patches) {
+                p.group = static_cast<std::uint8_t>(group);
+                p.place = 1;  // every frame while on, whatever the file says
+                ps2::g_options.patches.push_back(p);
+            }
+        }
+        host.mods.push_back({m.id, m.name, text, usable});
+    }
+    std::fprintf(stderr, "[cheats] %zu found, %zu switchable\n", a.cheats.mods.size(), group);
+    for (const std::string &p : a.cheats.problems) std::fprintf(stderr, "[cheats] left out: %s\n", p.c_str());
+    host.folder = cheats_folder(a);
+    host.problems = a.cheats.problems;
+    App *self = &a;
+    // the cheat's group: its place among the switchable ones
+    const auto group_of = [self](const std::string &id) {
+        int n = 0;
+        for (const mods::Mod &m : self->cheats.mods) {
+            if (m.code) continue;
+            if (m.id == id) return n < 64 ? n : -1;
+            ++n;
+        }
+        return -1;
+    };
+    host.enabled = [self, group_of](const std::string &id) {
+        const int n = group_of(id);
+        return n >= 0 && (self->cheats_on >> n & 1);
+    };
+    host.set = [self, group_of](const std::string &id, bool on) {
+        const int n = group_of(id);
+        if (n < 0) return;
+        if (on) self->cheats_on |= std::uint64_t{1} << n;
+        else self->cheats_on &= ~(std::uint64_t{1} << n);
+        ps2::set_patch_groups(self->cheats_on);
+        std::fprintf(stderr, "[cheats] %s %s\n", id.c_str(), on ? "on" : "off");
+    };
+    if (a.storage.writable)
+        host.open_folder = [self] {
+            const std::string folder = cheats_folder(*self);
+            std::error_code ec;
+            std::filesystem::create_directories(ps2::files::native(folder), ec);
+            if (ec || SDL_OpenURL(file_url(folder).c_str()) != 0)
+                ps2ui::notify("Cannot open the cheats folder", folder + (ec ? "\n" + ec.message() : std::string()), 8000);
+        };
+    ps2ui::set_cheats_host(std::move(host));
+}
+
+// Save states sit beside the memory cards, in the player's game data.
+void start_save_states(const App &a) {
+    if (!a.storage.writable) return;
+    save_states::start(ps2::files::utf8(ps2::files::native(a.storage.memcard_dir).parent_path() / "states"));
+    ps2ui::SaveStatesHost host;
+    host.slots = save_states::kSlots;
+    host.quick_keys = "F5 saves, F8 loads";
+    host.when = save_states::when;
+    host.save = [](int slot) { save_states::save(slot); };
+    host.load = [](int slot) { save_states::load(slot); };
+    ps2ui::set_save_states_host(std::move(host));
+    set_game_hooks(save_states::on_key, save_states::tick);
+}
+
 std::string memcard_path(const App &a) {
     const std::filesystem::path card = ps2::files::native(a.config.memcard_slot1);
     if (card.is_absolute()) return a.config.memcard_slot1;
@@ -502,6 +587,8 @@ int run_main_menu(const MenuArgs &args) {
     // a slow drive must not stall picture or sound (host/main.cpp; not with a frame limit)
     ps2::g_options.background_disc = !ps2::g_options.max_frames;
     apply_mods(a);
+    start_cheats(a);
+    start_save_states(a);
     ps2ui::hide_main_menu();
     set_window_title(a.manifest.title);
 #ifdef PS2_TEST_HOOKS

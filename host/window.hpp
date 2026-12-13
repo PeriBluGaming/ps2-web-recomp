@@ -46,6 +46,10 @@ void set_audio_device(const std::string &name);
 // The game's sound level, 0 (silent) to 1 (as the game mixes it); takes effect at once.
 void set_audio_volume(float volume);
 
+// While the game runs: `key` gets the keys the window keeps for the host (F5, F8; see
+// input::reserved_key) as they are pressed, `tick` runs on the UI thread once per turn of its loop.
+void set_game_hooks(std::function<void(int scancode)> key, std::function<void()> tick);
+
 // Called when the game has ended (emulation stopped, memory card written, UI shut down):
 // before_quit while the window still exists, after_quit once SDL is gone. to_menu: the player
 // asked for the main menu.

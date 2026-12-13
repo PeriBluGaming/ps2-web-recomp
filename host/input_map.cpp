@@ -230,7 +230,8 @@ void write_names(const Map &m, KeyNames &keys, PadNames &pad) {
 }
 
 bool reserved_key(int scancode) {
-    return scancode == SDL_SCANCODE_F1 || scancode == SDL_SCANCODE_F2 || scancode == SDL_SCANCODE_F9 || scancode == SDL_SCANCODE_F11 ||
+    return scancode == SDL_SCANCODE_F1 || scancode == SDL_SCANCODE_F2 || scancode == SDL_SCANCODE_F5 || scancode == SDL_SCANCODE_F8 ||
+           scancode == SDL_SCANCODE_F9 || scancode == SDL_SCANCODE_F11 ||
            scancode == SDL_SCANCODE_ESCAPE;
 }
 

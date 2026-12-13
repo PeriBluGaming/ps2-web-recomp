@@ -497,7 +497,62 @@ Pager-Meldung für den nächsten Job.
 Weiterhin **nicht automatisch prüfbar**: eine Mission erfolgreich abschließen und die Missionen danach.
 Dafür muss man gezielt durch die Stadt fahren; das bleibt dem Spieltest.
 
+## Schnellspeichern und -laden (13.12.2026)
+
+Speicherstände gab es bisher nur über die Kommandozeile (`--save-state`, `--load-state`). Jetzt hat ein
+aus dem Hauptmenü gestartetes Spiel einen Schnellplatz und fünf weitere Plätze:
+
+- **F5** speichert auf den Schnellplatz, **F8** lädt ihn, mitten im Spiel. Eine Meldung oben sagt, wie es
+  ausging.
+- Im Pausenmenü (F2) gibt es den Abschnitt **Save states** mit den Listen „Save“ und „Load“. Jeder Platz
+  zeigt, wann er gespeichert wurde. Überschreiben und Laden brauchen einen zweiten Druck.
+- Die Dateien liegen neben den Memory Cards im Ordner `states` (bei 2× etwa 60 MB pro Platz). Sie
+  enthalten nicht die Memory Card: Ein Spielstand auf der Karte bleibt, auch wenn man einen älteren
+  Speicherstand lädt.
+
+Absicherungen in der Laufzeit:
+- Gespeichert wird über eine temporäre Datei; ein Absturz beim Schreiben lässt den alten Stand stehen.
+- Vor dem Laden behält die Laufzeit den laufenden Zustand im Speicher. Ist die Datei beschädigt oder aus
+  einer anderen Version, läuft das Spiel unverändert weiter, statt anzuhalten.
+- Bei offenem Pausenmenü wird sofort gespeichert bzw. geladen, ohne dass das Spiel dazwischen weiterläuft.
+
+Geprüft (2×, mit Kopie des eigenen Spielstands in einem portablen Ordner):
+
+| Fall | Ergebnis |
+|---|---|
+| F5 bei Bild 2005, F8 bei Bild 2745 | zurück auf Bild 2005, Spiel läuft weiter |
+| Speichern auf Platz 1 über das Menü | Datei geschrieben, während das Spiel pausiert war |
+| Laden von Platz 1 über das Menü (zweimal Enter) | zurück auf den gespeicherten Stand |
+| absichtlich abgeschnittene Datei mit F8 laden | Meldung „Cannot load the state“, Spiel läuft unverändert weiter |
+| Fahrszene (1×-Zustand) bei 2× laden, dort F5 und F8 | Fahrszene richtig dargestellt, zurück auf den neuen Stand |
+
+Für solche Tests gibt es in Builds mit `PS2_TEST_HOOKS` die Variable `PS2_KEY_TEST`, die Tasten
+zeitgesteuert einspeist (siehe `ui/README.md`).
+
+## Cheats (13.12.2026)
+
+Das Pausenmenü hat eine Seite **Cheats**: ein Schalter pro Cheat, der sofort wirkt. Cheats sind
+PCSX2-Patchdateien in einem Ordner `cheats` neben dem Programm (die der Portierung) und im
+Spielerordner. Die Laufzeit führt sie als schaltbare Patch-Gruppen, die jedes Bild geschrieben werden,
+solange sie an sind. Neu unterstützt sind die PCSX2-Bedingungscodes `extended` D und E („gleich“,
+„ungleich“), damit ein Cheat nur schreibt, wenn die Lage im Speicher stimmt.
+
+Erster Cheat (im Driver-Repository): **Infinite health**. Gefunden durch Vergleich von RAM-Abzügen bei
+den Gesundheitswerten 100, 90 und 62:
+
+| Adresse | Inhalt | Wirkung beim Überschreiben |
+|---|---|---|
+| `0x004594D8` | Anzeigewert des HUD (100,0 / 90,0 / 62,0) | keine, die Mission scheitert trotzdem |
+| `0x01ED6E00` | Gesundheit im Spielerobjekt (1,0 / 0,903 / 0,629) | Gesundheit bleibt bei 100, die Mission scheitert nicht mehr |
+
+Das Spielerobjekt liegt auf dem Heap. In allen vorhandenen Zuständen der ersten Mission, auch nach
+„Restart“, lag es an derselben Stelle, und der Zeiger bei `0x0043DFF0` zeigte auf `0x01ED6750`. Der Cheat
+schreibt deshalb nur, wenn dieser Zeiger stimmt. In späteren Missionen kann das Objekt woanders liegen,
+dann wirkt der Cheat nicht, schreibt aber auch nichts Falsches. Geprüft im Fenster: Cheat im Pausenmenü
+eingeschaltet, nach 220 s Gesundheit 100. Ohne Cheat scheitert die Mission nach etwa 160 s.
+
 ## Offene Punkte
 
+- Cheats: ob das Spielerobjekt in späteren Missionen an derselben Stelle liegt, ist offen (der Cheat schreibt sonst nichts). Weitere Cheats (unzerstörbares Auto, Geld) folgen.
 - Eine Mission erfolgreich abschließen, die Missionen danach und die Zwischensequenzen zwischen ihnen sind nicht geprüft; das geht nur im Spieltest. Scheitern und Neustart der ersten Fahrmission prüft der Missionstest (siehe oben).
 - 3× erreicht auf der RTX 2060 SUPER im Schnitt 49,3 fps, an dichten Stellen der Stadt 37–42 fps (siehe „Dreifache Auflösung“). Der größte Posten ist das Rastern selbst, vor allem das Abtasten der Texturen (etwa 8 ms von 19 ms). Für weitere Schritte wäre ein GPU-Profiler (z. B. Nsight Graphics) nötig, um Registerdruck und Auslastung der Shader zu sehen.

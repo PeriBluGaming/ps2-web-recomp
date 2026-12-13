@@ -51,12 +51,14 @@ line, the file dialog and drag and drop alike.
 | `ps2run --menu --play` | the main menu's own restart when a new internal resolution needs fresh graphics: it goes straight into the game with the chosen disc image |
 | `PS2_SCALE=1\|2\|3` | the internal resolution for this run, over the Graphics setting (the row is locked and says why) |
 | F2 | in the game: open or close the in-game menu (arrows, Enter, Esc; D-pad, A, B on a controller); the open menu pauses the game |
+| F5 / F8 | in the game (main menu builds): save to / load from the quick slot; a notice says how it went (see "Save states") |
 | Esc | in the main menu: back; at the top, Esc twice within 3 seconds quits |
 | F11 | fullscreen on or off, also while a menu is open |
 | F1 | the M1 prototype panel, only with `PS2_UI_DEBUG=1` |
 | `PS2_UI=0` | start a UI build without its UI (command line only; the main menu needs the UI) |
 | `PS2_UI_DEBUG=1` | allow the prototype panel (F1); `PS2_UI_SHOW=1` shows it from the first frame |
 | `PS2_GPU_VALIDATION=1` | turn on the GPU backend's validation (D3D12 debug layer; Vulkan validation layers if installed) and print what wgpu reports |
+| `PS2_KEY_TEST="<ms>:<key> ..."` | *test:* presses each key (SDL's name: `F5`, `Return`, `Down`) that many milliseconds after the game started, through the same path as a real key; builds with `PS2_TEST_HOOKS` |
 | `PS2_UI_TRACE=1` | *test:* print the input events the UI sees and what reaches the emulated pads |
 | `PS2_PAUSE_TEST=<run ms>,<pause ms>,<cycles>[,<first after ms>]` | *test:* pause and resume by itself (also without the UI) |
 | `PS2_AUDIO_RECORD=<file>` | *test:* write what goes to the audio device as raw 48 kHz stereo 16-bit |
@@ -118,8 +120,8 @@ at once and is saved at once.
 - **Keyboard**: one row per pad button and per direction of the two analog sticks, each showing its
   key. Enter on a row waits up to eight seconds for the new key; Esc keeps the old one, Delete
   clears it (Delete also clears the selected row without Enter). A key that another control had
-  leaves it, and a notice says so ("Y no longer does Cross."). F1, F2, F9, F11 and Esc stay with
-  the program and are refused. "Reset keyboard" (press twice) restores the defaults.
+  leaves it, and a notice says so ("Y no longer does Cross."). F1, F2, F5, F8, F9, F11 and Esc stay
+  with the program and are refused. "Reset keyboard" (press twice) restores the defaults.
 - **Controller**: one row per pad button. Enter waits for a controller button or a trigger (pressed
   past half way); a trigger keeps its pressure on L2 and R2. Esc on the keyboard keeps the old
   input, Delete clears it, "Reset controller" restores the defaults. The sticks always drive the
@@ -245,6 +247,41 @@ of the wrong type or out of range falls back to its default alone.
 The command line and the main menu use separate memory cards; nothing touches a card on its own.
 To continue with a card from command-line runs (`--memcard`), copy it into the memory card folder
 as `slot1.ps2` while the program is closed.
+
+## Cheats
+
+The in-game menu's **Cheats** page has one switch per cheat, and a switch works at once while the
+game runs. Cheats are PCSX2 patch files (`.pnach`, the same format and file names as on the Mods
+page) in a `cheats` folder next to the program (the port's own) and in the player's configuration
+folder (`<config>/cheats/`, "Open cheats folder" makes and opens it). Each `[section]` of a file
+is a cheat; patch lines before the first section make one named after the file. A player's file
+with the name of one of the port's replaces it.
+
+A cheat's patches are written every frame while it is on, whatever place the file gives them; a
+cheat switched off leaves memory as the game keeps it from then on. All cheats are off when a game
+starts, and the files are read then. A cheat that writes into translated code shows "Needs
+rebuild" and cannot be switched, like such a mod. Up to 64 cheats can be switched; the runtime
+keeps them as switchable patch groups (`ps2::Patch::group`, `ps2::set_patch_groups`).
+
+## Save states
+
+A game started from the main menu has a quick slot and five numbered slots. F5 saves to the quick
+slot and F8 loads it while the game runs; the in-game menu's **Save states** page has a Save and a
+Load list with every slot and when it was saved ("Slot 1 · 13.12.2026 18:40", or "empty").
+Saving over a used slot and every load take a second press (a load loses the progress since that
+moment); the menu then closes and a notice says how it went.
+
+The files are the runtime's machine states (the same as `--save-state`, about 60 MB at 2x), one per
+slot, in a `states` folder beside the memory cards: `quick.state`, `slot1.state` to `slot5.state`.
+A state keeps the whole machine including the picture's memory at its resolution, so it loads at
+another internal resolution too. It does not include the memory card, which stays as it is on
+disk: loading a state from before a memory card save does not undo that save.
+
+The host asks with `ps2::request_state_operation`; the emulation thread serves it between slices of
+translated code or, with the in-game menu open, at once while paused. A state is written through a
+temporary file, so a crash mid-write leaves the old one. Before loading, the runtime keeps the
+running machine in memory: a state that turns out unusable halfway (cut short, from another build)
+is undone and the game goes on unchanged, with a notice.
 
 ## Pausing
 

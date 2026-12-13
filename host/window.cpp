@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -282,7 +283,53 @@ void poll_port(int port) {
 
 bool running() { return ps2::pause_state() == ps2::PauseState::running; }
 
+std::function<void(int)> g_game_key;
+std::function<void()> g_game_tick;
+
+#ifdef PS2_TEST_HOOKS
+// PS2_KEY_TEST="<ms>:<key> ...": presses each key (SDL's name: F5, Return, Down) that many
+// milliseconds after the game started, as the player would; for tests of the keys and menus.
+void key_test() {
+    struct Key {
+        std::uint64_t at;
+        SDL_Scancode code;
+    };
+    static std::vector<Key> keys = [] {
+        std::vector<Key> list;
+        if (const char *spec = std::getenv("PS2_KEY_TEST")) {
+            std::istringstream in(spec);
+            std::string item;
+            while (in >> item) {
+                const std::size_t colon = item.find(':');
+                const SDL_Scancode code = colon == std::string::npos ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(item.substr(colon + 1).c_str());
+                if (code == SDL_SCANCODE_UNKNOWN) std::fprintf(stderr, "[window] PS2_KEY_TEST: cannot read %s\n", item.c_str());
+                else list.push_back({std::strtoull(item.c_str(), nullptr, 10), code});
+            }
+        }
+        return list;
+    }();
+    static const std::uint64_t started = SDL_GetTicks64();
+    static std::size_t next = 0;
+    if (next >= keys.size() || SDL_GetTicks64() - started < keys[next].at) return;
+    const SDL_Scancode code = keys[next++].code;
+    std::fprintf(stderr, "[window] key test: %s at frame %llu\n", SDL_GetScancodeName(code), static_cast<unsigned long long>(ps2::frame_count()));
+    SDL_Event e{};
+    e.type = SDL_KEYDOWN;
+    e.key.state = SDL_PRESSED;
+    e.key.keysym.scancode = code;
+    e.key.keysym.sym = SDL_GetKeyFromScancode(code);
+    e.key.windowID = SDL_GetWindowID(g_window);
+    SDL_PushEvent(&e);
+    e.type = SDL_KEYUP;
+    e.key.state = SDL_RELEASED;
+    SDL_PushEvent(&e);
+}
+#endif
+
 void poll() {
+#ifdef PS2_TEST_HOOKS
+    if (!g_in_menu) key_test();
+#endif
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         // keys and buttons pressed while paused never reach the game, not even after it resumes
@@ -309,6 +356,9 @@ void poll() {
             ps2::diag::mark("user");
             std::fprintf(stderr, "[diag] marked by the player at frame %llu\n", static_cast<unsigned long long>(ps2::frames_run()));
         }
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && !g_in_menu && running() && g_game_key &&
+            (e.key.keysym.scancode == SDL_SCANCODE_F5 || e.key.keysym.scancode == SDL_SCANCODE_F8))
+            g_game_key(e.key.keysym.scancode);
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
             ps2::diag::mark("fullscreen");
             const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
@@ -667,6 +717,7 @@ enum class Pending { none, save_and_return, return_unsaved };
 Pending g_pending = Pending::none;
 
 void game_actions() {
+    if (g_game_tick) g_game_tick();
     switch (ps2ui::take_action()) {
     case ps2ui::Action::quit: ps2::halt("quit from the menu"); break;
     case ps2ui::Action::return_to_menu: g_pending = Pending::save_and_return; break;
@@ -944,6 +995,11 @@ void set_audio_volume(float volume) {
 
 void set_window_title(const std::string &title) {
     if (g_window) SDL_SetWindowTitle(g_window, title.c_str());
+}
+
+void set_game_hooks(std::function<void(int)> key, std::function<void()> tick) {
+    g_game_key = std::move(key);
+    g_game_tick = std::move(tick);
 }
 
 void set_game_exit_hooks(std::function<void(bool)> before_quit, std::function<void(bool)> after_quit) {

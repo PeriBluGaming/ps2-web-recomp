@@ -66,6 +66,18 @@ bool read_patch(const std::string &fields_text, ps2::Patch &p, std::string &why)
     unsigned bytes = 0;
     if (kind == "extended") {
         const unsigned type = static_cast<unsigned>(address >> 28) & 0xFu;
+        // conditions on a halfword: "Daaaaaaa 00t0vvvv" governs the next line,
+        // "E0nnvvvv taaaaaaa" the next nn lines; t 0: equal, 1: not equal
+        if (type == 0xD || type == 0xE) {
+            const unsigned test = static_cast<unsigned>(type == 0xD ? value >> 20 : value >> 28) & 0xFu;
+            if (test > 1) return why = "extended condition " + std::to_string(test) + " (only equal and not equal are supported)", false;
+            p.place = static_cast<std::uint8_t>(place);
+            p.test = static_cast<std::uint8_t>(test + 1);
+            p.bytes = static_cast<std::uint8_t>(type == 0xD ? 1 : (address >> 16) & 0xFFu);
+            p.address = static_cast<std::uint32_t>(type == 0xD ? address : value) & 0x0FFFFFFEu;
+            p.value = type == 0xD ? value & 0xFFFFu : address & 0xFFFFu;
+            return true;
+        }
         if (type > 2) return why = "extended code type " + std::string(1, "0123456789ABCDEF"[type]) + " (not supported)", false;
         bytes = 1u << type;
         address &= 0x0FFFFFFFu;
@@ -142,7 +154,7 @@ std::vector<Mod> parse(const std::string &text, const std::string &file_name) {
 void classify(Mod &mod, const std::function<bool(std::uint32_t)> &is_code) {
     mod.code = false;
     for (const ps2::Patch &p : mod.patches)
-        for (std::uint32_t k = 0; k < p.bytes && !mod.code; ++k)
+        for (std::uint32_t k = 0; !p.test && k < p.bytes && !mod.code; ++k)
             if (is_code(p.address + k)) mod.code = true;
 }
 

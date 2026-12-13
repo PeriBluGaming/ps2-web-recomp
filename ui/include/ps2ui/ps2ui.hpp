@@ -106,6 +106,16 @@ struct ModsHost {
     std::function<void()> open_folder;  // empty: the page has no "Open mods folder"
 };
 
+// The in-game menu's Save states page: slot 0 is the quick slot (also on keys), then numbered
+// slots. The host keeps the files; save and load only ask for it (the game is paused while the
+// menu is open, so it happens at once) and the host reports the outcome with notify().
+struct SaveStatesHost {
+    int slots = 0;                               // numbered slots besides the quick slot
+    std::string quick_keys;                      // for the quick slot's label, e.g. "F5 / F8"
+    std::function<std::string(int slot)> when;  // when it was saved, for a person; empty: none
+    std::function<void(int slot)> save, load;
+};
+
 enum class Action {
     none,
     play,                   // main menu: start the game
@@ -136,6 +146,11 @@ void set_settings_host(SettingsHost host);
 void set_input_host(InputHost host);
 // The Mods page; like set_input_host, before the main menu is shown.
 void set_mods_host(ModsHost host);
+// The in-game menu's Cheats page: one switch per cheat, the same kind of list as the Mods page,
+// but a switch takes effect at once while the game runs. Before the game starts.
+void set_cheats_host(ModsHost host);
+// The in-game menu's Save states page; before the game starts. Without it the page is left out.
+void set_save_states_host(SaveStatesHost host);
 // True while a Controls row waits for the key or button to bind.
 bool binding();
 void show_main_menu();

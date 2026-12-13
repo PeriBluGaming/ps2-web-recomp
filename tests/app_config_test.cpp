@@ -230,6 +230,28 @@ int main() {
             const std::vector<ps2::Patch> on = mods::runtime_patches(list, {"test.pnach/Widescreen 16:9", "test.pnach/Lives"});
             check(on.size() == 3 && on[0].address == 0x00300000, "only switched-on data mods take effect");
         }
+        {
+            // conditions: E governs the next nn lines, D the next one; only equal and not equal
+            const std::string cond = "[Health]\n"
+                                     "patch=1,EE,E0026750,extended,0043DFF0\n"
+                                     "patch=1,EE,E00101ED,extended,0043DFF2\n"
+                                     "patch=1,EE,21ED6E00,extended,3F800000\n"
+                                     "patch=1,EE,D0400000,extended,00100005\n"
+                                     "patch=1,EE,00400002,extended,00000001\n"
+                                     "patch=1,EE,D0400000,extended,00200005\n";
+            const std::vector<mods::Mod> c = mods::parse(cond, "cond.pnach");
+            check(c.size() == 1 && c[0].patches.size() == 5 && c[0].skipped.size() == 1, "conditions are read, an unsupported one left out");
+            if (c.size() == 1 && c[0].patches.size() == 5) {
+                const auto &q = c[0].patches;
+                check(q[0].test == 1 && q[0].bytes == 2 && q[0].address == 0x0043DFF0 && q[0].value == 0x6750 && q[1].test == 1 && q[1].bytes == 1 &&
+                          q[1].address == 0x0043DFF2 && q[1].value == 0x01ED && q[2].test == 0 && q[2].address == 0x01ED6E00 &&
+                          q[3].test == 2 && q[3].bytes == 1 && q[3].address == 0x00400000 && q[3].value == 0x0005,
+                      "E and D conditions: count, address and value");
+                mods::Mod m = c[0];
+                mods::classify(m, [](std::uint32_t a) { return a >= 0x00400000 && a < 0x00400002; });
+                check(!m.code, "a condition only reads: it does not make a cheat a code mod");
+            }
+        }
         std::string why;
         check(mods::made_for("SLES-54027_1A2B3C4D.pnach", "SLES-54027", 0x1A2B3C4D, why) && mods::made_for("1a2b3c4d.pnach", "SLES-54027", 0x1A2B3C4D, why) &&
                   mods::made_for("my_mod.pnach", "SLES-54027", 0x1A2B3C4D, why) && mods::made_for("SLES-54027_1A2B3C4D.pnach", "SLES-54027", 0, why),

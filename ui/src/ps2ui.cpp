@@ -63,6 +63,12 @@ constexpr const char *kAboutStorage = "main.about.storage";
 constexpr const char *kAboutLicenses = "main.about.licenses";
 constexpr const char *kQuit = "main.quit";
 constexpr const char *kReturnUnsaved = "system.return_unsaved";
+constexpr const char *kSaveRow = "states.save.";
+constexpr const char *kLoadRow = "states.load.";
+constexpr int kMaxSlots = 10;
+constexpr const char *kCheatRow = "cheats.cheat.";
+constexpr const char *kCheatsNone = "cheats.none";
+constexpr const char *kCheatsOpen = "cheats.open";
 
 struct State {
     bool active = false;
@@ -125,6 +131,16 @@ struct State {
     ModsHost mods;
     std::vector<std::string> mod_ids, mod_descs;
     std::string mods_none_desc, mods_open_desc, mods_left_out_desc, mods_left_out_value;
+    // the in-game menu's Cheats page, like the Mods page
+    ModsHost cheats;
+    std::vector<std::string> cheat_ids, cheat_descs;
+    std::string cheats_none_desc, cheats_open_desc;
+    // the in-game menu's Save states page: the host, and its rows' keys and labels (slot 0: quick)
+    SaveStatesHost states;
+    char save_ids[kMaxSlots + 1][24] = {}, load_ids[kMaxSlots + 1][24] = {};
+    char save_labels[kMaxSlots + 1][96] = {}, load_labels[kMaxSlots + 1][96] = {};
+    bool slot_used[kMaxSlots + 1] = {};
+    std::string quick_save_desc, quick_load_desc;
     // the dialog for typing a path
     bool path_open = false, path_focus = false;
     std::string path_buffer;
@@ -989,7 +1005,132 @@ void create_main_menu() {
 
 // ---- the in-game menu
 
+int slot_rows() { return g.states.save ? std::min(g.states.slots, kMaxSlots) + 1 : 0; }
+
+// The slot a Save states key names, or -1.
+int state_row(const char *key, const char *prefix) {
+    const std::size_t n = std::strlen(prefix);
+    if (std::strncmp(key, prefix, n)) return -1;
+    const int slot = std::atoi(key + n);
+    return slot >= 0 && slot < slot_rows() ? slot : -1;
+}
+
+// The rows' labels: the slot and when it was saved. Asks the host (the disk), so only when the
+// menu opens and after a save.
+void refresh_state_text() {
+    for (int i = 0; i < slot_rows(); ++i) {
+        const std::string when = g.states.when ? g.states.when(i) : std::string();
+        g.slot_used[i] = !when.empty();
+        char name[32];
+        if (i == 0) std::snprintf(name, sizeof name, "Quick slot");
+        else std::snprintf(name, sizeof name, "Slot %d", i);
+        std::snprintf(g.save_labels[i], sizeof g.save_labels[i], "%s  \xC2\xB7  %s", name, when.empty() ? "empty" : when.c_str());
+        std::snprintf(g.load_labels[i], sizeof g.load_labels[i], "%s", g.save_labels[i]);
+    }
+}
+
+void state_rows(std::vector<recomp::Row> &rows) {
+    static const char *const save_desc = "Keep this moment of the game in this slot. Press twice to overwrite a saved one.";
+    static const char *const load_desc = "Go back to the moment kept in this slot. Press twice: progress since then is lost.";
+    if (!slot_rows()) return;
+    const std::string keys = g.states.quick_keys.empty() ? std::string() : " (" + g.states.quick_keys + " in the game)";
+    g.quick_save_desc = "The slot the quick keys use" + keys + ". Press twice to overwrite.";
+    g.quick_load_desc = "Go back to the quick slot's moment" + keys + ". Press twice: progress since then is lost.";
+    refresh_state_text();
+    for (int i = 0; i < slot_rows(); ++i) {
+        std::snprintf(g.save_ids[i], sizeof g.save_ids[i], "%s%d", kSaveRow, i);
+        rows.push_back({g.save_ids[i], "Save states/Save", g.save_labels[i], i == 0 ? g.quick_save_desc.c_str() : save_desc, recomp::RowKind::action});
+    }
+    for (int i = 0; i < slot_rows(); ++i) {
+        std::snprintf(g.load_ids[i], sizeof g.load_ids[i], "%s%d", kLoadRow, i);
+        rows.push_back({g.load_ids[i], "Save states/Load", g.load_labels[i], i == 0 ? g.quick_load_desc.c_str() : load_desc, recomp::RowKind::action});
+    }
+}
+
+// ---- the Cheats page
+
+int cheat_row(const char *key) {
+    const std::size_t n = std::strlen(kCheatRow);
+    if (std::strncmp(key, kCheatRow, n)) return -1;
+    const int row = std::atoi(key + n);
+    return row >= 0 && row < static_cast<int>(g.cheats.mods.size()) ? row : -1;
+}
+
+void cheat_rows(std::vector<recomp::Row> &rows) {
+    if (!g.cheats.set) return;
+    g.cheat_ids.clear();
+    g.cheat_descs.clear();
+    for (std::size_t i = 0; i < g.cheats.mods.size(); ++i) {
+        g.cheat_ids.push_back(kCheatRow + std::to_string(i));
+        g.cheat_descs.push_back(g.cheats.mods[i].description);
+    }
+    for (std::size_t i = 0; i < g.cheats.mods.size(); ++i)
+        rows.push_back({g.cheat_ids[i].c_str(), "Cheats", g.cheats.mods[i].name.c_str(), g.cheat_descs[i].c_str(),
+                        g.cheats.mods[i].usable ? recomp::RowKind::toggle : recomp::RowKind::info});
+    if (g.cheats.mods.empty()) {
+        g.cheats_none_desc = "Put PCSX2 cheat files (.pnach) for this game into the cheats folder" +
+                             (g.cheats.folder.empty() ? std::string(".") : ": " + g.cheats.folder) +
+                             ". Each [section] of a file becomes a switch here.";
+        rows.push_back({kCheatsNone, "Cheats", "No cheats found", g.cheats_none_desc.c_str(), recomp::RowKind::info});
+    }
+    if (g.cheats.open_folder) {
+        g.cheats_open_desc = "Opens " + (g.cheats.folder.empty() ? std::string("the cheats folder") : g.cheats.folder) +
+                             ". Cheats there are read when the game starts.";
+        rows.push_back({kCheatsOpen, "Cheats", "Open cheats folder", g.cheats_open_desc.c_str(), recomp::RowKind::action});
+    }
+}
+
+// true: a Cheats row
+bool cheats_get(const char *key, int *out) {
+    const int row = cheat_row(key);
+    if (row < 0) return false;
+    *out = g.cheats.enabled && g.cheats.enabled(g.cheats.mods[static_cast<std::size_t>(row)].id) ? 1 : 0;
+    return true;
+}
+
+bool cheats_set(const char *key, int value) {
+    const int row = cheat_row(key);
+    if (row < 0) return false;
+    const ModInfo &m = g.cheats.mods[static_cast<std::size_t>(row)];
+    if (m.usable && g.cheats.set) g.cheats.set(m.id, value != 0);
+    return true;
+}
+
+bool cheats_value(const char *key, char *out, std::size_t size) {
+    const int row = cheat_row(key);
+    if (row < 0 || g.cheats.mods[static_cast<std::size_t>(row)].usable) return false;
+    std::snprintf(out, size, "%s", "Needs rebuild");
+    return true;
+}
+
+bool game_get(void *context, const char *key, int *out) { return cheats_get(key, out) || settings_get(context, key, out); }
+bool game_set(void *context, const char *key, int value) { return cheats_set(key, value) || settings_set(context, key, value); }
+
+// true: a Save states row (done: what to tell the menu)
+bool state_action(const char *key, bool &done) {
+    if (const int slot = state_row(key, kSaveRow); slot >= 0) {
+        done = false;
+        if (g.slot_used[slot] && !recomp::confirm(g.game_menu, key, "Press again to overwrite")) return true;
+        std::fprintf(stderr, "[ui] save state slot %d\n", slot);
+        g.states.save(slot);
+        recomp::close(g.game_menu);
+        done = true;
+        return true;
+    }
+    if (const int slot = state_row(key, kLoadRow); slot >= 0) {
+        done = false;
+        if (!g.slot_used[slot] || !recomp::confirm(g.game_menu, key, "Press again: progress since then is lost")) return true;
+        std::fprintf(stderr, "[ui] load state slot %d\n", slot);
+        g.states.load(slot);
+        recomp::close(g.game_menu);
+        done = true;
+        return true;
+    }
+    return false;
+}
+
 bool game_enabled(void *, const char *key) {
+    if (const int slot = state_row(key, kLoadRow); slot >= 0) return g.slot_used[slot];
     if (is_setting(key)) return setting_enabled(key);
     if (bool enabled; controls_enabled(key, enabled)) return enabled;
     return std::strcmp(key, kReturnUnsaved) != 0 || g.return_failed;
@@ -997,6 +1138,11 @@ bool game_enabled(void *, const char *key) {
 
 bool game_action(void *, const char *key) {
     if (bool done; controls_action(g.game_menu, key, done)) return done;
+    if (bool done; state_action(key, done)) return done;
+    if (!std::strcmp(key, kCheatsOpen)) {
+        if (g.cheats.open_folder) g.cheats.open_folder();
+        return g.cheats.open_folder != nullptr;
+    }
     if (!std::strcmp(key, recomp::key_return_to_menu)) {
         g.action = Action::return_to_menu;
         return true;
@@ -1013,17 +1159,21 @@ bool game_action(void *, const char *key) {
     return false;
 }
 
-bool game_value(void *, const char *key, char *out, std::size_t size) { return controls_value(key, out, size); }
+bool game_value(void *, const char *key, char *out, std::size_t size) { return cheats_value(key, out, size) || controls_value(key, out, size); }
 
 // the open in-game menu holds the game: it pauses the emulation and Resume (or closing it) goes on
 void game_visibility(void *, bool open) {
+    if (open) refresh_state_text();
     if (open) ps2::request_pause(ps2::pause_menu);
     else ps2::resume(ps2::pause_menu);
 }
 
 void create_game_menu() {
-    std::vector<recomp::Row> extra(kSettingsRows);
-    settings_rows(extra.data());
+    std::vector<recomp::Row> extra;
+    state_rows(extra);
+    cheat_rows(extra);
+    extra.resize(extra.size() + kSettingsRows);
+    settings_rows(extra.data() + extra.size() - kSettingsRows);
     controls_rows(extra);
     extra.push_back({kReturnUnsaved, "System", "Return without saving",
                      "Only after a failed save: go back to the main menu without the latest memory card changes.", recomp::RowKind::action});
@@ -1032,8 +1182,8 @@ void create_game_menu() {
     hooks.value = game_value;
     hooks.action = game_action;
     hooks.visibility = game_visibility;
-    hooks.get_int = settings_get;
-    hooks.set_int = settings_set;
+    hooks.get_int = game_get;
+    hooks.set_int = game_set;
     refresh_settings_text();
     g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused", g.theme_name.c_str()}, extra.data(), extra.size(), hooks);
 }
@@ -1218,6 +1368,16 @@ void set_mods_host(ModsHost host) {
         return;
     }
     g.mods = std::move(host);
+    rebuild_menus();
+}
+
+void set_cheats_host(ModsHost host) {
+    g.cheats = std::move(host);
+    rebuild_menus();
+}
+
+void set_save_states_host(SaveStatesHost host) {
+    g.states = std::move(host);
     rebuild_menus();
 }
 

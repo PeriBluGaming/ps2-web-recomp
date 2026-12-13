@@ -164,9 +164,23 @@ void time_frames() {
     }
 }
 
+std::atomic<std::uint64_t> g_patch_groups{0};
+
 void apply_patches(bool boot) {
+    const std::uint64_t groups = g_patch_groups.load(std::memory_order_relaxed);
+    std::size_t skip = 0;  // patches a condition that did not hold leaves out
     for (const Patch &p : g_options.patches) {
+        if (skip) {
+            --skip;
+            continue;
+        }
         if (boot ? p.place == 1 : p.place == 0) continue;
+        if (p.group && !(groups >> (p.group - 1) & 1)) continue;
+        if (p.test) {
+            const bool equal = ld16(p.address) == static_cast<std::uint16_t>(p.value);
+            if (equal != (p.test == 1)) skip = p.bytes;
+            continue;
+        }
         switch (p.bytes) {
         case 1: st8(p.address, static_cast<std::uint8_t>(p.value)); break;
         case 2: st16(p.address, static_cast<std::uint16_t>(p.value)); break;
@@ -274,6 +288,7 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
     g_state_path = path;
     g_state_complete = complete;
     g_state_operation.store(loading ? 2 : 1, std::memory_order_release);
+    wake_paused();  // a paused machine serves it at once
     return true;
 }
 
@@ -375,9 +390,9 @@ bool save_state(const std::string &path) {
     try {
         state::Writer w;
         machine_state(w);
-        std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char *>(w.out.data()), static_cast<std::streamsize>(w.out.size()));
-        if (!out) throw std::runtime_error("cannot write " + path);
+        // a whole file or the old one, never half of it (a crash or a full disk mid-write)
+        std::string error;
+        if (!files::write_atomic(path, w.out.data(), w.out.size(), &error)) throw std::runtime_error("cannot write " + path + ": " + error);
         std::fprintf(stderr, "[state] saved frame %llu to %s (%zu KB)\n", static_cast<unsigned long long>(g_frames), path.c_str(), w.out.size() >> 10);
         return true;
     } catch (const std::exception &e) {
@@ -400,12 +415,12 @@ bool load_state(const std::uint8_t *data, std::size_t size) {
 }
 
 bool load_state(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        std::fprintf(stderr, "[state] cannot open %s\n", path.c_str());
+    std::vector<std::uint8_t> data;
+    std::string error;
+    if (!files::read_all(path, data, std::size_t{1} << 30, &error)) {
+        std::fprintf(stderr, "[state] cannot open %s: %s\n", path.c_str(), error.c_str());
         return false;
     }
-    const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(in), {}};
     return load_state(data.data(), data.size());
 }
 
@@ -500,6 +515,41 @@ bool load_exec(Cpu &c, const std::string &path, const std::vector<std::string> &
 
 // The emulation thread waits here between two blocks, where a savestate would be taken: nothing
 // of the machine is half done, and the VU thread is drained so its work reaches the renderer.
+// A state operation the host asked for (request_state_operation), between slices of generated code
+// or while paused. Loading first keeps the machine as it is in memory: a state that turns out to be
+// unusable halfway (cut short, from another build) is undone instead of leaving a broken machine.
+static void serve_state_operation() {
+    const int operation = g_state_operation.load(std::memory_order_acquire);
+    if (!operation) return;
+    // Request fields stay immutable until completion; never serialize
+    // from the UI thread while the emulated CPUs are running.
+    const bool loading = operation == 2;
+    bool success = false;
+    if (loading) {
+        std::vector<std::uint8_t> before;
+        try {
+            state::Writer w;
+            machine_state(w);
+            before = std::move(w.out);
+        } catch (const std::exception &e) {
+            std::fprintf(stderr, "[state] cannot keep the running machine before loading: %s\n", e.what());
+        }
+        success = load_state(g_state_path);
+        if (!success && !before.empty()) {
+            if (load_state(before.data(), before.size())) std::fprintf(stderr, "[state] the running game goes on unchanged\n");
+            else halt("Quick load failed. Reload the player to continue safely.");
+        } else if (!success) {
+            // A malformed state may have partially replaced machine memory.
+            halt("Quick load failed. Reload the player to continue safely.");
+        }
+    } else {
+        success = save_state(g_state_path);
+    }
+    const auto complete = g_state_complete;
+    g_state_operation.store(0, std::memory_order_release);
+    if (complete) complete(loading, success);
+}
+
 static void park() {
     // EE and IOP (and so the sound) have stopped here; tell the host before waiting for the VU thread
     if (g_options.on_pause) g_options.on_pause(true);
@@ -508,6 +558,13 @@ static void park() {
     std::fprintf(stderr, "[ee] paused at frame %llu, cycle %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(now()));
     std::unique_lock<std::mutex> lock(g_pause_mutex);
     while (g_pause_holders.load() && !g_halted) {
+        // a state saved or loaded from the in-game menu: the machine is already at rest here
+        if (g_state_operation.load(std::memory_order_acquire)) {
+            lock.unlock();
+            serve_state_operation();
+            lock.lock();
+            continue;
+        }
         if (g_options.while_paused) {
             lock.unlock();
             g_options.while_paused();
@@ -562,18 +619,8 @@ int run() {
     Cpu &c = g_cpu;
     if (!g_resumed) set_budget(c, kMaxSlice);
     while (!g_halted) {
-        if (const int operation = g_state_operation.load(std::memory_order_acquire)) {
-            // Request fields stay immutable until completion; never serialize
-            // from the browser thread while the emulated CPUs are running.
-            const bool loading = operation == 2;
-            const bool success = loading ? load_state(g_state_path) : save_state(g_state_path);
-            const auto complete = g_state_complete;
-            g_state_operation.store(0, std::memory_order_release);
-            if (complete) complete(loading, success);
-            // A malformed state may have partially replaced machine memory.
-            if (loading && !success) halt("Quick load failed. Reload the player to continue safely.");
-            if (g_halted) break;
-        }
+        serve_state_operation();
+        if (g_halted) break;
         if (g_state_request) {
             g_state_request = false;
             save_state(g_options.save_state_path);
@@ -740,6 +787,8 @@ bool parse_press(const std::string &spec, Press &press) {
     }
     return true;
 }
+
+void set_patch_groups(std::uint64_t on) { g_patch_groups.store(on, std::memory_order_relaxed); }
 
 bool load_patches(const std::string &path) {
     std::FILE *f = std::fopen(path.c_str(), "r");

@@ -27,6 +27,13 @@ struct Patch {
     std::uint8_t bytes;
     std::uint32_t address;
     std::uint64_t value;
+    // 0: always applied; 1 to 64: a switchable group (a cheat), applied while its bit of
+    // set_patch_groups is on
+    std::uint8_t group = 0;
+    // not 0: no write but a condition (PCSX2's extended D and E codes): 1 the halfword at
+    // `address` equals `value`, 2 it differs; when it does not hold, the next `bytes` patches of
+    // the list are left out
+    std::uint8_t test = 0;
 };
 
 struct AxisPress {
@@ -203,6 +210,9 @@ bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uin
 bool parse_press(const std::string &spec, Press &press);
 bool parse_axis(const std::string &spec, AxisPress &press);
 bool load_patches(const std::string &path);
+// The switchable patch groups that are on: bit n for group n + 1. Any thread; the next frame's
+// patches follow it. A group switched off leaves memory as the game keeps it from then on.
+void set_patch_groups(std::uint64_t on);
 // Whether the address lies in code this build translated (the boot program or a code window the
 // game rewrites). Writing there changes memory, not the translated code: a patch of such a word
 // needs a new translation to take effect.
