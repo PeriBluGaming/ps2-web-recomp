@@ -190,11 +190,35 @@ Grenzen:
 - Die interne Auflösung kommt weiter aus `PS2_SCALE`; das Startskript setzt 2×.
 - Der Diagnosebuild bleibt ohne Menü (`Driver-starten.bat <Ordner> diag`).
 
+## Weitere Spielteile (13.12.2026)
+
+Geprüft wurde ohne Fenster, Schritt für Schritt über Savestates und Bildausgaben. Als Spielstand diente eine Kopie der Memory Card aus dem persönlichen Spieltest.
+
+| Bereich | Ergebnis |
+|---|---|
+| Videos | Logos beim Start, die Video-Kachelwand im Menü, unter Extras der Trailer und „Best of Car Chases“: laufen sauber durch, danach geht es zurück ins Menü |
+| Laden | Der Spielstand lädt („Load Successful“) und führt in die Werkstatt, den Knotenpunkt nach der ersten Mission |
+| Speichern | Pausemenü → Profiles → Save Profile → Überschreiben bestätigen: „Save Successful“, die Kartendatei ist geschrieben. Ein Kaltstart mit dieser Karte lädt den Stand wieder |
+| Pausemenü | alle Reiter: Back to Game, Restart, Profiles, Settings, Stats, Extras |
+| Settings | Controls, Display, Audio; Audio-Modus Stereo/Surround/Mono umschaltbar |
+| Zufallsläufe ab der Werkstatt | 2 × 15 000 Frames: kein Absturz, kein fehlender Code |
+
+**Fehler gefunden und behoben: Progressive Scan (Commit `2021452`).** Unter Settings → Display bietet Driver „Progressive Scan“ an und schaltet dann auf 480p um (`SetGsCrt` Modus 0x50, 60 Hz). Das Framework rechnete die sichtbaren Zeilen nur für PAL- und NTSC-Halbbilder. Deshalb zeigte es 214 der 480 Zeilen, nämlich die obere Bildhälfte vergrößert. Jetzt kennt die Bildausgabe den Videomodus und zeigt bei 480p alle 480 Zeilen ab Zeile 35.
+
+Geprüft:
+- Der Bestätigungsdialog mit Countdown ist vollständig sichtbar.
+- Nach 15 Sekunden ohne Antwort schaltet das Spiel selbst auf PAL zurück.
+- Mit „YES“ läuft das Spiel in 480p weiter, mit vollständigem Bild.
+
+Absicherung: Driver 60 Bilder bit-identisch mit unveränderten Zyklen, WWR 55 Bilder bit-identisch, ctest 8/10 wie bisher.
+
+**Nicht geprüft**, weil es gezieltes Fahren braucht: Missionen ab der ersten, Zwischensequenzen zwischen den Missionen sowie das Scheitern und Wiederholen einer Mission. Ohne Eingabe scheitert die erste Mission nicht; das Auto steht, und die Polizei kreist.
+
 ## Offene Punkte
 
 - Punkte im Licht von Laternen und Scheinwerfern bei Nacht (siehe oben). Weder Ursache noch Behebung sind geklärt.
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
 
-- Nur ein Teil des Spiels ist getestet: Menüs, die erste Zwischensequenz und Fahren in der Stadt. Missionen, Zwischensequenzen mit Video, Speichern/Laden und Optionsmenüs sind noch nicht geprüft.
+- Missionen ab der ersten, Zwischensequenzen zwischen den Missionen sowie Scheitern und Wiederholen einer Mission sind noch nicht geprüft; das geht nur im Spieltest. Menüs, Videos, Optionen, Speichern und Laden sind geprüft (siehe oben).
 - Bei 1× ist die GPU-Last etwas gesunken (CLUT-Änderung). 3× schafft die RTX 2060 SUPER noch nicht. Größter verbleibender Posten sind die vielen kleinen Batches pro Bild (etwa 246 Wechsel, vor allem durch kleine Zwischenziele mit gemeinsamem Z-Puffer).
