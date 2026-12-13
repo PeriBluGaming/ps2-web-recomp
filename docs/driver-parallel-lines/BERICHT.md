@@ -260,6 +260,39 @@ Hauptmenü und F2-Menü haben jetzt Einstellungen, die wirken (Commit `9564103`)
 - WWR-Hauptmenü ebenfalls geprüft. Neue Tests für Speichern und Laden der Einstellungen und für ungültige Werte.
 - WWR und Driver bleiben bild- und zyklengleich. ctest: 8/10 wie bisher, mit den bekannten Fehlschlägen gt3_state und gt3_core.
 
+## Tastenbelegung (13.12.2026)
+
+Tastatur und Controller lassen sich jetzt im Hauptmenü und im F2-Menü umbelegen (Commit `4ca633b`). Neuer Bereich **Controls**:
+
+| Zeile | Wirkung |
+|---|---|
+| Keyboard | eine Zeile je Pad-Taste und je Richtung der beiden Analogsticks |
+| Controller | eine Zeile je Pad-Taste; die Trigger bleiben druckempfindlich auf L2/R2 |
+| Left / Right stick deadzone (0–50 %) | Weg des Sticks, den das Spiel nicht sieht; der Rest wird auf den vollen Bereich gestreckt. 0 % (Standard) lässt den Stick unverändert. |
+| Vibration (0–100 %) | Stärke der Motoren |
+
+**Bedienung:**
+- Enter auf einer Zeile wartet bis zu acht Sekunden auf die neue Taste oder den Knopf.
+- Esc behält die alte Belegung, Entf löscht sie.
+- Nimmt man eine Taste, die schon belegt ist, verliert die andere Funktion sie. Ein Hinweis nennt das, z. B. „Space no longer does Cross.“
+- „Reset keyboard“ und „Reset controller“ (zweimal drücken) stellen die Standardbelegung wieder her.
+- F1, F2, F9, F11 und Esc bleiben dem Programm vorbehalten.
+
+**Speicherung und Anzeige:**
+- Alles wird sofort in `config.json` unter `input` gespeichert.
+- Tasten werden nach ihrer Position gespeichert. Die Zeilen zeigen aber die Beschriftung des aktiven Layouts.
+- Auf deutscher Tastatur heißt die Standardtaste für Cross deshalb „Y“. Das ist dieselbe physische Taste wie das bisherige „Z“ im englischen Layout.
+
+**Kommandozeile:** Bei einem Start über die Kommandozeile gelten Änderungen nur für diesen Lauf.
+
+**Absicherung:**
+- Bedienung mit echten Tastenereignissen und Screenshots: umbelegen, Konflikthinweis, löschen, zurücksetzen, Controller-Seite, Deadzone und Vibration. Die Werte landen in der Konfiguration.
+- Im laufenden Spiel kommt eine umgelegte Taste als Cross an (Pad-Trace `4000`). Die alte Taste löst nichts mehr aus.
+- Nach „Reset keyboard“ im F2-Menü gilt wieder die Standardbelegung.
+- Neue Tests für Speichern und Laden der Belegung und für ungültige Werte.
+- Ohne Änderung bleibt alles wie vorher: WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
+- Ein echter Controller war beim Test nicht angeschlossen. Controller-Belegung, Deadzone und Vibration am Gerät prüft der Spieltest.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
