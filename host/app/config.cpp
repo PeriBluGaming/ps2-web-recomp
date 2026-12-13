@@ -105,6 +105,22 @@ void read_values(const nlohmann::json &doc, Config &c, ConfigLoad &r) {
             else r.defaulted.push_back("menu.theme");
         }
     }
+    if (const nlohmann::json *mods = object("mods")) {
+        if (const auto it = mods->find("enabled"); it != mods->end()) {
+            bool ok = it->is_array();
+            std::vector<std::string> ids;
+            if (ok)
+                for (const nlohmann::json &id : *it) {
+                    if (!id.is_string() || id.get_ref<const std::string &>().empty() || id.get_ref<const std::string &>().size() > 512 ||
+                        id.get_ref<const std::string &>().find('\0') != std::string::npos)
+                        ok = false;
+                    else if (std::find(ids.begin(), ids.end(), id.get<std::string>()) == ids.end())
+                        ids.push_back(id.get<std::string>());
+                }
+            if (ok) c.mods_enabled = std::move(ids);
+            else r.defaulted.push_back("mods.enabled");
+        }
+    }
     if (const nlohmann::json *in = object("input")) {
         number(*in, "input", "deadzone_left", 0, kMaxDeadzone, c.deadzone_left);
         number(*in, "input", "deadzone_right", 0, kMaxDeadzone, c.deadzone_right);
@@ -250,6 +266,8 @@ bool save_config(const std::string &file, const std::string &game_id, Config &c,
         for (const auto &[control, name] : c.controller) pad[control] = name;
         doc["input"]["controller"] = std::move(pad);
     }
+    if (!doc["mods"].is_object()) doc["mods"] = nlohmann::json::object();
+    doc["mods"]["enabled"] = c.mods_enabled;
     // invalid UTF-8 in a path must not throw: replace it in the file instead
     const std::string text = doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
     if (!ps2::files::write_atomic(file, text.data(), text.size(), &error)) return false;

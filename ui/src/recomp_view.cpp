@@ -229,7 +229,8 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &t, const Metrics &m, c
                 const float bx1 = x - gap, bx0 = bx1 - bar_w;
                 const float frac = std::clamp(static_cast<float>(v - item->minimum) / static_cast<float>(item->maximum - item->minimum), 0.0f, 1.0f);
                 dl->AddRectFilled(ImVec2(bx0, cy - bar_h * 0.5f), ImVec2(bx1, cy + bar_h * 0.5f), u32(t.control, alpha), bar_h);
-                dl->AddRectFilled(ImVec2(bx0, cy - bar_h * 0.5f), ImVec2(bx0 + bar_w * frac, cy + bar_h * 0.5f), u32(t.accent, alpha), bar_h);
+                if (frac > 0.0f)  // rounded ends need some width: a sliver would show for nothing
+                    dl->AddRectFilled(ImVec2(bx0, cy - bar_h * 0.5f), ImVec2(bx0 + std::max(bar_w * frac, bar_h), cy + bar_h * 0.5f), u32(t.accent, alpha), bar_h);
                 x = bx0;
             }
             const float less_x = x - gap - arrow_w;

@@ -1,5 +1,6 @@
 #include "app/config.hpp"
 #include "app/manifest.hpp"
+#include "app/mods.hpp"
 #include "app/paths.hpp"
 #include "theme_file.hpp"
 
@@ -182,6 +183,76 @@ int main() {
               "pictures are found next to the file that names them");
         check(look.colors == "[colors]\naccent = #F05A28\ntext = #F1F1F3\naccent = #2EC4B6\n", "colours follow each other, the player's last");
         check(look.problems.size() == 2, "unusable lines are named");
+    }
+
+    // mods: the switches in config.json, the patch files they name
+    r = app::load_config(file, id, c);
+    check(c.mods_enabled.empty(), "no mods on when absent");
+    c.mods_enabled = {"ws.pnach/Widescreen", "b.pnach"};
+    check(app::save_config(file, id, c, error), "mod switches are saved");
+    r = app::load_config(file, id, again);
+    check(r.defaulted.empty() && again.mods_enabled == c.mods_enabled, "and load again in order");
+    write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "mods": {"enabled": ["a", 3]}})");
+    r = app::load_config(file, id, c);
+    check(r.defaulted.size() == 1 && c.mods_enabled.empty(), "an unusable mod list falls back");
+    {
+        namespace mods = app::mods;
+        const std::string text = "\xEF\xBB\xBFgametitle=Test Game (PAL)\n"
+                                 "comment=loose patches\n"
+                                 "patch=0,EE,00200000,word,00000001 // data\n"
+                                 "[Widescreen 16:9]\n"
+                                 "author=Someone\n"
+                                 "description=Wider picture.\n"
+                                 "gsaspectratio=16:9\n"
+                                 "patch=1,EE,00100010,word,3C013F40\n"
+                                 "patch=1,IOP,00001000,word,00000000\n"
+                                 "[Lives]\n"
+                                 "patch=1,EE,20300000,extended,00000063\n"
+                                 "patch=0,EE,00300010,beshort,1234\n"
+                                 "patch=0,EE,00300020,byte,1FF\n"
+                                 "[Empty]\n"
+                                 "author=nobody\n";
+        std::vector<mods::Mod> list = mods::parse(text, "test.pnach");
+        check(list.size() == 3, "a mod per section with patches, the loose ones first");
+        if (list.size() == 3) {
+            check(list[0].id == "test.pnach" && list[0].name == "Test Game (PAL)" && list[0].description == "loose patches" && list[0].patches.size() == 1,
+                  "loose patches are named after the game title");
+            check(list[1].id == "test.pnach/Widescreen 16:9" && list[1].author == "Someone" && list[1].description == "Wider picture." &&
+                      list[1].patches.size() == 1 && list[1].skipped.size() == 1,
+                  "a section's metadata, its IOP line left out");
+            const auto &p = list[2].patches;
+            check(p.size() == 3 && p[0].bytes == 4 && p[0].address == 0x00300000 && p[0].value == 0x63 && p[1].bytes == 2 && p[1].value == 0x3412 &&
+                      p[2].bytes == 1 && p[2].value == 0xFF,
+                  "extended, big-endian and over-long values");
+            const auto code = [](std::uint32_t a) { return a >= 0x00100000 && a < 0x00200000; };
+            for (mods::Mod &m : list) mods::classify(m, code);
+            check(!list[0].code && list[1].code && !list[2].code, "patches in translated code are told from data");
+            const std::vector<ps2::Patch> on = mods::runtime_patches(list, {"test.pnach/Widescreen 16:9", "test.pnach/Lives"});
+            check(on.size() == 3 && on[0].address == 0x00300000, "only switched-on data mods take effect");
+        }
+        std::string why;
+        check(mods::made_for("SLES-54027_1A2B3C4D.pnach", "SLES-54027", 0x1A2B3C4D, why) && mods::made_for("1a2b3c4d.pnach", "SLES-54027", 0x1A2B3C4D, why) &&
+                  mods::made_for("my_mod.pnach", "SLES-54027", 0x1A2B3C4D, why) && mods::made_for("SLES-54027_1A2B3C4D.pnach", "SLES-54027", 0, why),
+              "patch files for this game and version");
+        check(!mods::made_for("SLUS-21148_1A2B3C4D.pnach", "SLES-54027", 0, why) && why.find("another game") != std::string::npos,
+              "a file of another game is left out");
+        check(!mods::made_for("SLES-54027_DEADBEEF.pnach", "SLES-54027", 0x1A2B3C4D, why) && why.find("another version") != std::string::npos,
+              "a file of another version is left out");
+        check(mods::program_crc({1, 0, 0, 0, 2, 0, 0, 0, 9}) == 3, "the program's CRC is an XOR of its words");
+
+        // scanning: the build's folder, then the player's, whose file of the same name wins
+        const fs::path build_mods = files::native(dir) / "build mods", player_mods = files::native(dir) / "player mods";
+        fs::create_directories(build_mods);
+        fs::create_directories(player_mods);
+        write_text(files::utf8(build_mods / "a.pnach"), "[One]\npatch=0,EE,00300000,word,1\n[Two]\npatch=0,EE,00300004,word,2\n");
+        write_text(files::utf8(build_mods / "readme.txt"), "not a mod");
+        write_text(files::utf8(player_mods / "a.pnach"), "[Mine]\npatch=0,EE,00300000,word,5\n");
+        write_text(files::utf8(player_mods / "SLUS-21148_00000000.pnach"), "patch=0,EE,00300000,word,5\n");
+        write_text(files::utf8(player_mods / "nothing.pnach"), "gametitle=x\n");
+        const mods::Found found = mods::scan({{files::utf8(build_mods), false}, {files::utf8(player_mods), true}, {files::utf8(files::native(dir) / "gone"), true}},
+                                             "SLES-54027", 0, [](std::uint32_t) { return false; });
+        check(found.mods.size() == 1 && found.mods[0].id == "a.pnach/Mine" && found.mods[0].player, "the player's file replaces the build's");
+        check(found.problems.size() == 2, "files of another game and without patches are named");
     }
 
     // unusable values fall back to their defaults, one by one

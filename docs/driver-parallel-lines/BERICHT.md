@@ -370,6 +370,31 @@ Menüliste und Schrift sind moderner und ruhiger. Das Menümodell von recomp-ui 
 - Screenshots aller Seiten des Hauptmenüs, Controls → Keyboard, Belegen einer Taste mit Hinweis, F2-Menü im Spiel, Umschalten der Konsolen-Themes, WWR ohne Theme, schmales Fenster.
 - WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
 
+## Mods, Stufe 1 (13.12.2026)
+
+Die Mods-Seite im Launcher ist kein Platzhalter mehr. Mods sind normale PCSX2-Patchdateien (`.pnach`):
+
+- **Ordner:** `mods\` neben dem Programm (vom Port mitgeliefert) und `mods\` im Konfigordner des Spiels (eigene des Spielers, „Open mods folder“ öffnet ihn).
+- **Einträge:** Jeder `[Abschnitt]` einer Datei ist ein eigener Schalter. Autor und Beschreibung kommen aus der Datei.
+- **Passende Version:** Dateien, deren Name ein anderes Spiel oder eine andere Programmversion nennt (Serial bzw. CRC wie bei PCSX2), werden unter „Left out“ mit Grund aufgeführt. Die CRC von Driver ist `D720770D`.
+- **Speichern:** Die Schalter stehen in der Konfiguration (`mods.enabled`) und wirken beim nächsten Spielstart.
+
+**Code oder Daten:** Driver läuft als statisch übersetzter Code.
+
+| Patch ändert | Wirkung |
+|---|---|
+| Daten | wirkt beim Spielstart wie bisher `--patches` (einmal beim Boot oder jedes Bild) |
+| Instruktionen im übersetzten Code | ändert nur den Speicher, nicht den übersetzten Code |
+
+Ein Mod mit einem Code-Patch steht deshalb als „Needs rebuild“ auf der Seite und lässt sich nicht einschalten. So wird kein Mod halb angewendet. Wirksam wird er nur in einem neu übersetzten Port (`scripts/port.py --pnach`). Das betrifft die meisten Widescreen- und FPS-Patches aus der PCSX2-Community. Ob eine Adresse übersetzter Code ist, sagt die Laufzeit (`ps2::translated_address`). Sie zählt den ganzen Bereich der übersetzten Einheiten; ein Daten-Patch darin gilt vorsichtshalber als Code.
+
+**Absicherung:**
+- Tests für das Lesen der Dateien (Abschnitte, Metadaten, `extended`, Big-Endian, nicht unterstützte Zeilen), die Einordnung Code/Daten, die Namensprüfung, die CRC, das Durchsuchen der Ordner (Datei des Spielers ersetzt die des Ports) und die Schalter in der Konfiguration.
+- Praxistest mit drei Testdateien: Daten-Mod eingeschaltet und beim Start übernommen (Spiel läuft normal mit 50 fps), Code-Mod als „Needs rebuild“ mit Erklärung, Datei mit falscher CRC unter „Left out“, leere Seite mit Hinweis auf den Ordner. Die Testdateien sind wieder entfernt.
+- Ohne Mods: WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
+
+**Stufe 2 (offen):** Das Port-Skript übernimmt eingeschaltete Code-Mods beim Neubau.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.

@@ -2,6 +2,7 @@
 
 #include "config.hpp"
 #include "manifest.hpp"
+#include "mods.hpp"
 #include "paths.hpp"
 #include "relaunch.hpp"
 
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <sstream>
 #include <string>
@@ -43,6 +45,7 @@ struct App {
     MenuArgs args;
     int running_scale = 1;  // the renderer's resolution in this run
     bool scale_locked = false;
+    mods::Found mods;       // the mods found at the start
 };
 
 std::string file_name(const std::string &path) {
@@ -204,6 +207,89 @@ void browse(App &a) {
     }
 }
 
+// ---- mods
+
+std::string mods_folder(const App &a) { return ps2::files::utf8(ps2::files::native(a.storage.config_dir) / "mods"); }
+
+bool mod_enabled(const App &a, const std::string &id) {
+    return std::find(a.config.mods_enabled.begin(), a.config.mods_enabled.end(), id) != a.config.mods_enabled.end();
+}
+
+// What the Mods page says about a mod.
+std::string mod_text(const mods::Mod &m) {
+    std::string text = m.description;
+    const auto add = [&](const std::string &part) { text += (text.empty() ? "" : " ") + part; };
+    if (!m.author.empty()) add("By " + m.author + ".");
+    if (m.code)
+        add("It changes the game's code, which only takes effect in a port translated again with it (scripts/port.py --pnach), "
+            "so it cannot be switched on here.");
+    if (!m.skipped.empty())
+        add(std::to_string(m.skipped.size()) + (m.skipped.size() == 1 ? " line" : " lines") + " left out (" + m.skipped.front() +
+            (m.skipped.size() > 1 ? ", ..." : "") + ").");
+    add(m.player ? "From your mods folder." : "Comes with this port.");
+    return text;
+}
+
+// A file:// address for SDL_OpenURL, the path's bytes outside the plain ones written as %XX.
+std::string file_url(const std::string &path) {
+    std::string url = "file:///";
+    static const char *const digits = "0123456789ABCDEF";
+    for (unsigned char c : path) {
+        if (c == '\\') c = '/';
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || std::strchr("/-_.~:", c)) url += static_cast<char>(c);
+        else url += {'%', digits[c >> 4], digits[c & 15]};
+    }
+    if (url.compare(0, 9, "file:////") == 0) url.erase(7, 1);  // a POSIX path starts with its own /
+    return url;
+}
+
+void find_mods(App &a) {
+    std::uint32_t crc = 0;
+    if (a.report.result == dc::Result::ok && !a.report.executable.empty()) crc = mods::program_crc(a.report.executable);
+    a.mods = mods::scan({{ps2::files::utf8(ps2::files::native(executable_dir()) / "mods"), false}, {mods_folder(a), true}}, a.manifest.game_id, crc,
+                        [](std::uint32_t address) { return ps2::translated_address(address); });
+    std::size_t code = 0;
+    for (const mods::Mod &m : a.mods.mods) code += m.code ? 1 : 0;
+    std::fprintf(stderr, "[mods] %zu found (%zu change code), %zu files left out\n", a.mods.mods.size(), code, a.mods.problems.size());
+    for (const std::string &p : a.mods.problems) std::fprintf(stderr, "[mods] left out: %s\n", p.c_str());
+
+    ps2ui::ModsHost host;
+    for (const mods::Mod &m : a.mods.mods) host.mods.push_back({m.id, m.name, mod_text(m), !m.code});
+    host.folder = mods_folder(a);
+    host.problems = a.mods.problems;
+    App *self = &a;
+    host.enabled = [self](const std::string &id) { return mod_enabled(*self, id); };
+    host.set = [self](const std::string &id, bool on) {
+        std::vector<std::string> &list = self->config.mods_enabled;
+        list.erase(std::remove(list.begin(), list.end(), id), list.end());
+        if (on) list.push_back(id);
+        std::fprintf(stderr, "[mods] %s %s\n", id.c_str(), on ? "on" : "off");
+        save(*self);
+    };
+    if (a.storage.writable)
+        host.open_folder = [self] {
+            const std::string folder = mods_folder(*self);
+            std::error_code ec;
+            std::filesystem::create_directories(ps2::files::native(folder), ec);
+            if (ec || SDL_OpenURL(file_url(folder).c_str()) != 0)
+                ps2ui::notify("Cannot open the mods folder", folder + (ec ? "\n" + ec.message() : std::string()), 8000);
+        };
+    ps2ui::set_mods_host(std::move(host));
+}
+
+// The patches of the mods switched on, for the game about to start.
+void apply_mods(const App &a) {
+    std::vector<ps2::Patch> patches = mods::runtime_patches(a.mods.mods, a.config.mods_enabled);
+    std::size_t on = 0;
+    for (const mods::Mod &m : a.mods.mods)
+        if (!m.code && mod_enabled(a, m.id)) {
+            ++on;
+            std::fprintf(stderr, "[mods] on: %s (%zu patches)\n", m.id.c_str(), m.patches.size());
+        }
+    if (on) std::fprintf(stderr, "[mods] %zu mods on, %zu patches\n", on, patches.size());
+    ps2::g_options.patches.insert(ps2::g_options.patches.end(), patches.begin(), patches.end());
+}
+
 std::string memcard_path(const App &a) {
     const std::filesystem::path card = ps2::files::native(a.config.memcard_slot1);
     if (card.is_absolute()) return a.config.memcard_slot1;
@@ -311,13 +397,14 @@ int run_main_menu(const MenuArgs &args) {
                         ps2::files::utf8(ps2::files::native(a.storage.config_dir) / "theme" / "theme.ini")};
     info.storage = std::string(a.storage.portable ? "Portable mode: " : "User folder: ") + a.storage.config_dir;
     ps2ui::set_app_info(info);
-    ps2ui::show_main_menu();
-
     if (!a.config.disc_path.empty()) {
         a.disc_path = a.config.disc_path;
         a.report = dc::inspect(a.disc_path, a.manifest.programs);
         std::fprintf(stderr, "[app] disc image from the configuration %s: %s\n", a.disc_path.c_str(), dc::describe(a.report, a.manifest.programs).c_str());
     }
+    // the program's CRC (from the disc, when it is there) tells patch files of another version
+    find_mods(a);
+    ps2ui::show_main_menu();
     refresh(a);
     if (!a.notices.empty()) {
         std::string body;
@@ -412,6 +499,7 @@ int run_main_menu(const MenuArgs &args) {
     // code the translation lacks runs in the interpreter instead of stopping the game; nothing is
     // written next to the player's disc image (the command line's learning mode stays off)
     ps2::g_options.interpret = true;
+    apply_mods(a);
     ps2ui::hide_main_menu();
     set_window_title(a.manifest.title);
 #ifdef PS2_TEST_HOOKS

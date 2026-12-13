@@ -89,6 +89,23 @@ struct InputHost {
     std::function<void()> reset_keyboard, reset_controller;
 };
 
+// The main menu's Mods page: one switch per mod. The host finds, keeps and applies them; a change
+// takes effect when the game is next started.
+struct ModInfo {
+    std::string id;           // what the host knows it by
+    std::string name;
+    std::string description;  // for a person, may be empty
+    bool usable = true;       // false: shown, but cannot be switched (why: in the description)
+};
+struct ModsHost {
+    std::vector<ModInfo> mods;
+    std::string folder;                 // where the player puts mods (shown on the page)
+    std::vector<std::string> problems;  // files left out, for a person
+    std::function<bool(const std::string &id)> enabled;
+    std::function<void(const std::string &id, bool on)> set;
+    std::function<void()> open_folder;  // empty: the page has no "Open mods folder"
+};
+
 enum class Action {
     none,
     play,                   // main menu: start the game
@@ -117,6 +134,8 @@ void set_app_info(const AppInfo &info);
 void set_settings_host(SettingsHost host);
 // The Controls pages; the menus are made again with its rows, so set it before showing them.
 void set_input_host(InputHost host);
+// The Mods page; like set_input_host, before the main menu is shown.
+void set_mods_host(ModsHost host);
 // True while a Controls row waits for the key or button to bind.
 bool binding();
 void show_main_menu();

@@ -378,6 +378,15 @@ void index_units(const UnitInfo *units, std::uint32_t count) {
     for (const UnitInfo &u : g_units) g_index[(u.base - g_origin) / g_unit_size] = &u;
 }
 
+bool translated_address(std::uint32_t address) {
+    address &= 0x1FFFFFFFu;
+    for (const UnitInfo &u : g_units)
+        if (address - u.base < u.size) return true;
+    for (std::uint32_t k = 0; k < g_module_count; ++k)
+        if (g_modules[k].fixed_base && address - g_modules[k].fixed_base < g_modules[k].size) return true;
+    return false;
+}
+
 void register_units(const UnitInfo *units, std::uint32_t count) {
     g_executables.insert(g_executables.begin(), ExecutableUnits{"", units, count});
     index_units(units, count);

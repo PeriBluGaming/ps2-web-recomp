@@ -12,7 +12,8 @@
 //     "audio": { "volume": 100, "mute": false, "device": "" },
 //     "menu": { "dim": 60, "opacity": 100, "theme": "" },
 //     "input": { "keyboard": { "cross": ["Z"], ... }, "controller": { "cross": "a", ... },
-//                "deadzone_left": 0, "deadzone_right": 0, "rumble": 100 }
+//                "deadzone_left": 0, "deadzone_right": 0, "rumble": 100 },
+//     "mods": { "enabled": ["<patch file>/<section>", ...] }
 //   }
 //
 // The input bindings name controls and inputs (SDL's key and controller names); a control that is
@@ -53,6 +54,7 @@ struct Config {
     std::map<std::string, std::string> controller;              // control -> controller input name
     int deadzone_left = 0, deadzone_right = 0;  // percent of the stick's travel, 0 to kMaxDeadzone
     int rumble = 100;                           // percent
+    std::vector<std::string> mods_enabled;      // the mods switched on, by id (host/app/mods.hpp)
     nlohmann::json document = nlohmann::json::object();  // everything read, unknown keys included
 };
 

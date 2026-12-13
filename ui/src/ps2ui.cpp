@@ -52,7 +52,10 @@ constexpr const char *kResetKeys = "input.reset_keyboard";
 constexpr const char *kResetPad = "input.reset_controller";
 constexpr int kMaxKeyRows = 32, kMaxPadRows = 16;
 constexpr std::uint64_t kBindWait = 8000;  // ms a Controls row waits for its key or button
-constexpr const char *kMods = "main.mods";
+constexpr const char *kMods = "main.mods";  // the Mods page without mods: what to do
+constexpr const char *kModRow = "mods.mod.";
+constexpr const char *kModsOpen = "mods.open";
+constexpr const char *kModsLeftOut = "mods.left_out";
 constexpr const char *kAboutGame = "main.about.game";
 constexpr const char *kAboutId = "main.about.id";
 constexpr const char *kAboutVersion = "main.about.version";
@@ -118,6 +121,10 @@ struct State {
     int bind_kind = 0;  // 1: a keyboard row waits for a key, 2: a controller row for a button
     int bind_row = 0;
     std::uint64_t bind_since = 0;
+    // the Mods page: the host, and its rows' keys and texts (kept while a menu points at them)
+    ModsHost mods;
+    std::vector<std::string> mod_ids, mod_descs;
+    std::string mods_none_desc, mods_open_desc, mods_left_out_desc, mods_left_out_value;
     // the dialog for typing a path
     bool path_open = false, path_focus = false;
     std::string path_buffer;
@@ -799,9 +806,77 @@ bool is_pointer(const SDL_Event &e) {
     return e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL;
 }
 
+// ---- the Mods page
+
+// The mod a row's key names, or -1.
+int mod_row(const char *key) {
+    const std::size_t n = std::strlen(kModRow);
+    if (std::strncmp(key, kModRow, n)) return -1;
+    const int row = std::atoi(key + n);
+    return row >= 0 && row < static_cast<int>(g.mods.mods.size()) ? row : -1;
+}
+
+void mods_rows(std::vector<recomp::Row> &rows) {
+    g.mod_ids.clear();
+    g.mod_descs.clear();
+    g.mod_ids.reserve(g.mods.mods.size());
+    g.mod_descs.reserve(g.mods.mods.size());
+    for (std::size_t i = 0; i < g.mods.mods.size(); ++i) {
+        g.mod_ids.push_back(kModRow + std::to_string(i));
+        g.mod_descs.push_back(g.mods.mods[i].description);
+    }
+    for (std::size_t i = 0; i < g.mods.mods.size(); ++i)
+        rows.push_back({g.mod_ids[i].c_str(), "Mods", g.mods.mods[i].name.c_str(), g.mod_descs[i].c_str(),
+                        g.mods.mods[i].usable ? recomp::RowKind::toggle : recomp::RowKind::info});
+    if (g.mods.mods.empty()) {
+        g.mods_none_desc = "Put PCSX2 patch files (.pnach) for this game into the mods folder" +
+                           (g.mods.folder.empty() ? std::string(".") : ": " + g.mods.folder) +
+                           ". Each [section] of a file becomes a switch here.";
+        rows.push_back({kMods, "Mods", "No mods found", g.mods_none_desc.c_str(), recomp::RowKind::info});
+    }
+    if (!g.mods.problems.empty()) {
+        g.mods_left_out_desc.clear();
+        for (const std::string &p : g.mods.problems) g.mods_left_out_desc += (g.mods_left_out_desc.empty() ? "" : " ") + p + ".";
+        g.mods_left_out_value = std::to_string(g.mods.problems.size()) + (g.mods.problems.size() == 1 ? " file" : " files");
+        rows.push_back({kModsLeftOut, "Mods", "Left out", g.mods_left_out_desc.c_str(), recomp::RowKind::info});
+    }
+    if (g.mods.open_folder) {
+        g.mods_open_desc = "Opens " + (g.mods.folder.empty() ? std::string("the mods folder") : g.mods.folder) +
+                           ". Mods there are read when the program starts; a change takes effect when the game starts.";
+        rows.push_back({kModsOpen, "Mods", "Open mods folder", g.mods_open_desc.c_str(), recomp::RowKind::action});
+    }
+}
+
+bool mods_get(const char *key, int *out) {
+    const int row = mod_row(key);
+    if (row < 0) return false;
+    *out = g.mods.enabled && g.mods.enabled(g.mods.mods[static_cast<std::size_t>(row)].id) ? 1 : 0;
+    return true;
+}
+
+bool mods_set(const char *key, int value) {
+    const int row = mod_row(key);
+    if (row < 0) return false;
+    const ModInfo &m = g.mods.mods[static_cast<std::size_t>(row)];
+    if (m.usable && g.mods.set) g.mods.set(m.id, value != 0);
+    return true;
+}
+
+bool mods_enabled(const char *key, bool &enabled) {
+    // a mod that cannot be switched is an info row, kept selectable so its description can be read
+    if (const int row = mod_row(key); row >= 0) return enabled = !g.mods.mods[static_cast<std::size_t>(row)].usable || g.mods.set != nullptr, true;
+    if (!std::strcmp(key, kModsOpen)) return enabled = g.mods.open_folder != nullptr, true;
+    if (!std::strcmp(key, kMods) || !std::strcmp(key, kModsLeftOut)) return enabled = true, true;
+    return false;
+}
+
+bool main_get(void *context, const char *key, int *out) { return mods_get(key, out) || settings_get(context, key, out); }
+bool main_set(void *context, const char *key, int value) { return mods_set(key, value) || settings_set(context, key, value); }
+
 // ---- the main menu
 
 bool main_enabled(void *, const char *key) {
+    if (bool enabled; mods_enabled(key, enabled)) return enabled;
     if (!std::strcmp(key, kStart)) return g.main.can_play;
     if (!std::strcmp(key, kBrowse)) return g.main.native_dialog;
     if (is_setting(key)) return setting_enabled(key);
@@ -813,7 +888,8 @@ bool main_value(void *, const char *key, char *out, std::size_t size) {
     if (controls_value(key, out, size)) return true;
     const char *v = nullptr;
     if (!std::strcmp(key, kDisc)) v = g.main.disc_name.c_str();
-    else if (!std::strcmp(key, kMods)) v = "Later milestone";
+    else if (!std::strcmp(key, kModsLeftOut)) v = g.mods_left_out_value.c_str();
+    else if (const int row = mod_row(key); row >= 0 && !g.mods.mods[static_cast<std::size_t>(row)].usable) v = "Needs rebuild";
     else if (!std::strcmp(key, kAboutGame)) v = g.app.title.c_str();
     else if (!std::strcmp(key, kAboutId)) v = g.id_value.c_str();
     else if (!std::strcmp(key, kAboutVersion)) v = g.app.version.c_str();
@@ -838,6 +914,10 @@ bool main_action(void *, const char *key) {
     if (!std::strcmp(key, kPath)) {
         open_path_entry(g.path_buffer);
         return true;
+    }
+    if (!std::strcmp(key, kModsOpen)) {
+        if (g.mods.open_folder) g.mods.open_folder();
+        return g.mods.open_folder != nullptr;
     }
     if (!std::strcmp(key, kQuit)) {
         if (!recomp::confirm(g.main_menu, kQuit, "Press again to quit")) return false;
@@ -877,7 +957,6 @@ void create_main_menu() {
     static const char *const licenses_desc = "Dear ImGui (MIT), recomp-ui (MIT), SDL2 (zlib), wgpu-native (MIT / Apache-2.0), nlohmann/json (MIT), "
                                              "Native File Dialog Extended (zlib), stb_image (public domain / MIT), Inter (SIL OFL 1.1). No game data is part of this program.";
     static const char *const play_path_desc = "Type or paste the path of the disc image.";
-    static const char *const mods_desc = "Placeholder. Mod support arrives in a later milestone.";
     static const char *const quit_desc = "Close the program. Press twice.";
     // the descriptions that change point at strings kept in g; the menu copies the rows
     std::vector<recomp::Row> rows;
@@ -888,7 +967,7 @@ void create_main_menu() {
     rows.resize(rows.size() + kSettingsRows);
     settings_rows(rows.data() + rows.size() - kSettingsRows);
     controls_rows(rows);
-    rows.push_back({kMods, "Mods", "Mods", mods_desc, recomp::RowKind::info});
+    mods_rows(rows);
     rows.push_back({kAboutGame, "About", "Game", nullptr, recomp::RowKind::info});
     rows.push_back({kAboutId, "About", "Game ID", nullptr, recomp::RowKind::info});
     rows.push_back({kAboutVersion, "About", "Version", nullptr, recomp::RowKind::info});
@@ -898,8 +977,8 @@ void create_main_menu() {
     recomp::Hooks hooks;
     hooks.enabled = main_enabled;
     hooks.value = main_value;
-    hooks.get_int = settings_get;
-    hooks.set_int = settings_set;
+    hooks.get_int = main_get;
+    hooks.set_int = main_set;
     hooks.action = main_action;
     hooks.visibility = main_visibility;
     const std::string subtitle = g.app.subtitle.empty() ? g.app.game_id : g.app.subtitle;
@@ -1132,6 +1211,15 @@ void set_input_host(InputHost host) {
 }
 
 bool binding() { return g.bind_kind != 0; }
+
+void set_mods_host(ModsHost host) {
+    if (g.main_visible) {
+        std::fprintf(stderr, "[ui] mods: the list cannot change while the main menu is shown\n");
+        return;
+    }
+    g.mods = std::move(host);
+    rebuild_menus();
+}
 
 void set_settings_host(SettingsHost host) {
     g.host = std::move(host);

@@ -7,7 +7,7 @@ WebGPU device (wgpu-native). It needs no OpenGL and no thread of its own.
 
 Status: **M3 and the first settings.** Started without arguments, `ps2run` opens a main menu
 before any emulation runs: Play (choose and check the disc image, start), Graphics, Audio and
-Controls (see [Settings](#settings) and [Controls](#controls)), Mods (a placeholder for a later milestone), About and Exit. The game then
+Controls (see [Settings](#settings) and [Controls](#controls)), Mods (see [Mods](#mods)), About and Exit. The game then
 runs in the same window on the same WebGPU device. The in-game menu (F2) pauses the game and has
 the same Graphics, Audio and Controls rows; "Return to launcher" saves the memory card and the configuration
 and restarts the program into the main menu.
@@ -190,6 +190,34 @@ default) and the plain console themes; a console theme leaves out the game's col
 pictures. It takes effect at once. A game started from the command line has no theme files and
 uses the manifest's console theme.
 
+## Mods
+
+Mods are PCSX2 patch files (`.pnach`), read from two folders when the program starts:
+
+1. `mods/` next to the program: mods a port ships with;
+2. `mods/` in the game's configuration folder (see below): the player's. A file there with the name
+   of one of the port's replaces it.
+
+Each `[section]` of a file is one mod with its own switch on the Mods page; patch lines before the
+first section are one more, named after the file's `gametitle=`. `author=` and `description=`
+(or `comment=`) lines are shown with it. The lines are read as `scripts/pnach.py` reads them: EE
+patches of the types `byte`, `short`, `word`, `double`, their big-endian forms and `extended` types
+0 to 2; other lines are left out and counted in the mod's description. A file named for another game
+or another version of the boot program (`<serial>_<CRC>.pnach`, the CRC as PCSX2 computes it) is
+left out and listed on the page.
+
+The switches are saved as `mods.enabled` in `config.json` and take effect when the game is started
+from the main menu: patches with place 0 once at boot, 1 every frame, 2 both, as with `--patches`.
+
+A patch that writes into code the build translated changes memory but not the translated code. A
+mod with such a patch is shown with "Needs rebuild" and cannot be switched on: it takes effect only
+in a port translated again with it (`scripts/port.py --pnach FILE --pnach-section NAME`). Whether an
+address is translated code is the runtime's answer (`ps2::translated_address`), which counts the
+whole range of the translated units; a data patch inside that range is treated as code.
+
+"Open mods folder" creates the player's folder if needed and opens it in the system's file
+manager.
+
 ## Configuration and memory cards
 
 Each game has its own folder, named by its game id from the manifest:
@@ -235,6 +263,7 @@ fades out over 5 ms and back in after the pause, once enough is queued again.
 | `include/ps2ui/ps2ui.hpp` | what the host calls: `init`, `shutdown`, `handle_event`, `captures_keyboard`, `captures_pads`, the main menu's state and actions |
 | `src/ps2ui.cpp` | ImGui context, SDL2 and WebGPU backends, main menu, in-game menu, path field, notices, the overlay drawn in the present pass |
 | `src/recomp_adapter.cpp` | the only file that calls recomp-ui; one menu instance each for the main menu and the in-game menu |
+| `../host/app/mods.cpp` | the mods: reading patch files, telling code from data, the patches to apply (no UI) |
 | `src/recomp_view.cpp` | draws recomp-ui's menu model (see [Look](#look)); reads the model through recomp-ui's internal header |
 | `cmake/embed_fonts.cmake` | turns the Inter font files into byte arrays at configure time |
 | `../third_party/inter/` | Inter v4.1, regular and semibold (SIL OFL 1.1), see its `VENDORED.md` |
