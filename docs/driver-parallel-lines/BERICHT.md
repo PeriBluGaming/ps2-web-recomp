@@ -133,7 +133,7 @@ Im Spieltest wurde das Bild nach einer Weile „krisselig“: Auf Auto, Figur un
 
 **Mipmaps fehlten (behoben, Commit `8ae66cc`).** Driver nutzt Mipmaps auf breiter Front: bis zu drei Zusatzstufen mit Filterung zwischen den Stufen. Der GPU-Renderer tastete bisher immer die volle Textur ab, verkleinert dargestellte Texturen flimmerten daher. Jetzt wählt er die Stufe pro Pixel wie die PS2 (LOD = log2(1/Q)·2^L + K). Entfernte Texturen sind dadurch ruhiger. Absicherung: WWR bleibt bit-identisch, alle Zyklen sind unverändert. Bei Driver ändern sich 34 von 60 Testbildern; entfernte Texturen sind dort weicher, Bildfehler gibt es nicht.
 
-**Punkte im Licht von Laternen und Scheinwerfern (offen).** Die Punkte selbst entstehen anders:
+**Punkte im Licht von Laternen und Scheinwerfern (behoben am 13.12., siehe „Lichtmaske bei Nacht“).** Die Punkte selbst entstehen anders:
 - Nachts baut Driver für Lichtkegel eine Maske. Es zeichnet den Kegel mit Tiefentest gegen die Szene, zeichnet ihn weich, zieht einen Schwellwert ab und überträgt das Ergebnis per Alpha-Bit in den Bildpuffer.
 - Danach hellt das Spiel nur dort auf, wo das Bit gesetzt ist (Destination-Alpha-Test).
 - Am Auto bleibt die Maske an einzelnen Pixeln offen, dort scheint das Licht punktförmig durch.
@@ -214,9 +214,28 @@ Absicherung: Driver 60 Bilder bit-identisch mit unveränderten Zyklen, WWR 55 Bi
 
 **Nicht geprüft**, weil es gezieltes Fahren braucht: Missionen ab der ersten, Zwischensequenzen zwischen den Missionen sowie das Scheitern und Wiederholen einer Mission. Ohne Eingabe scheitert die erste Mission nicht; das Auto steht, und die Polizei kreist.
 
-## Offene Punkte
+## Lichtmaske bei Nacht (13.12.2026)
 
-- Punkte im Licht von Laternen und Scheinwerfern bei Nacht (siehe oben). Weder Ursache noch Behebung sind geklärt.
+Die Punkte im Licht von Laternen und Scheinwerfern sind behoben (Commit `bf790bb`).
+
+**Ursache:** Driver baut die Lichtmaske in einem 16-Bit-Puffer mit 5 Bit pro Farbkanal. Jeder Lichtkegel wird zweimal hineingezeichnet:
+- Vorderseiten addieren 8,
+- Rückseiten addieren 248, also −8, weil der Wert überläuft.
+
+Wo beide Seiten den Tiefentest bestehen, heben sie sich auf. Die Farbe wird über das Dreieck interpoliert, auch wenn alle drei Ecken denselben Wert haben. Beide Renderer rechneten dabei eine gewichtete Summe in Gleitkomma. An manchen Pixeln ergab das 7,9999 statt 8. Beim Speichern in 5 Bit fiel dieser Schritt weg, die Maske blieb an dem Pixel offen, und das Licht schien punktförmig durch.
+
+**Behebung:** Farbe und Nebel starten jetzt am ersten Eckpunkt und addieren nur die Differenzen, wie die Gradienten der GS. Ein Kanal, der an allen Ecken gleich ist, bleibt damit exakt. Die Änderung gilt im Software- und im GPU-Renderer.
+
+**Nachweis:** Ein Nachbau des Kegel-Durchgangs in Python mit exaktem Tiefentest sagt die Maske voraus. Vorher wichen rund 44 000 Pixel davon ab, jetzt stimmt sie praktisch pixelgenau überein. Im fertigen Bild sind die Punkte auf Heckscheibe, Figuren und Straße verschwunden, bei 1× und bei 2×.
+
+**Absicherung:**
+- Die Zyklen sind unverändert: WWR 54 087 275 172, Driver 70 780 523 037.
+- Die Testbilder ändern sich gewollt, mit dem Auge ist kein Unterschied zu sehen:
+  - WWR: 42 von 55 Bildern. Fast alle Abweichungen betragen 1–3 Stufen. Konstante Farben wie 128 („Textur unverändert“) wurden vorher oft als 127,99 gerechnet und abgeschnitten.
+  - Driver: 34 von 60 Bildern, meist genau eine Stufe des 16-Bit-Puffers.
+- ctest unter Windows: unverändert 8/10, mit den bekannten Fehlschlägen gt3_state und gt3_core.
+
+## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
 
