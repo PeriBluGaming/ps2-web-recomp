@@ -499,6 +499,8 @@ int run_main_menu(const MenuArgs &args) {
     // code the translation lacks runs in the interpreter instead of stopping the game; nothing is
     // written next to the player's disc image (the command line's learning mode stays off)
     ps2::g_options.interpret = true;
+    // a slow drive must not stall picture or sound (host/main.cpp; not with a frame limit)
+    ps2::g_options.background_disc = !ps2::g_options.max_frames;
     apply_mods(a);
     ps2ui::hide_main_menu();
     set_window_title(a.manifest.title);

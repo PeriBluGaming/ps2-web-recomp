@@ -540,7 +540,9 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     init_watch();
     hw::reset();
     kernel::reset();
-    if (!g_options.disc_path.empty() && !disc::open(g_options.disc_path))
+    bool background_disc = g_options.background_disc;
+    if (const char *env = std::getenv("PS2_DISC_THREAD"); env && *env) background_disc = std::strcmp(env, "0") != 0;
+    if (!g_options.disc_path.empty() && !disc::open(g_options.disc_path, background_disc))
         std::fprintf(stderr, "[ee] cannot open disc image %s\n", g_options.disc_path.c_str());
     iop::set_trace(g_options.trace_iop_modules, g_options.trace_iop_hle);
     iop::reset();

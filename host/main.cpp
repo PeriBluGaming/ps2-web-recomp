@@ -146,6 +146,9 @@ int main(int argc, char **argv) {
 #ifdef PS2_WINDOW
     if (window && !open_window(fullscreen)) return 1;
 #endif
+    // someone plays in a window without a frame limit: a slow drive must not stall the game.
+    // Runs that are compared (--frames, headless) read the disc at once, in exactly the same order.
+    ps2::g_options.background_disc = window && !ps2::g_options.max_frames;
     register_generated_code();
     register_generated_vu();
 #ifdef PS2_UI

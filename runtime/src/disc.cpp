@@ -5,9 +5,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
 
 namespace ps2::disc {
 
@@ -19,6 +24,95 @@ Probe g_probe;
 std::uint64_t g_size = 0;
 std::uint32_t g_layer1 = 0;
 std::map<std::string, Entry> g_index;
+
+std::size_t read_at(std::FILE *file, std::uint64_t offset, void *out, std::size_t bytes) {
+#if defined(_WIN32)
+    _fseeki64(file, static_cast<long long>(offset), SEEK_SET);
+#else
+    fseeko(file, static_cast<off_t>(offset), SEEK_SET);
+#endif
+    return std::fread(out, 1, bytes, file);
+}
+
+// Reads the ranges the drive announces (ready()) on a thread of its own, with its own handle, so a
+// slow drive (a hard disk seeking, 100-200 ms) stalls neither the game nor its sound: until a range
+// is in, the read waits in emulated time, as on the console. Ranges no one announced are read at
+// once, as before.
+class Background {
+public:
+    explicit Background(std::FILE *file) : file_(file), worker_([this] { run(); }) {}
+    ~Background() {
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            stop_ = true;
+        }
+        cv_.notify_one();
+        worker_.join();
+        std::fclose(file_);
+    }
+    // true: the range is in; false: it is being read
+    bool probe(std::uint64_t offset, std::size_t size) {
+        std::lock_guard<std::mutex> lock(m_);
+        for (const Range &r : done_)
+            if (r.offset == offset && r.size == size) return true;
+        const auto same = [&](const Request &q) { return q.offset == offset && q.size == size; };
+        if ((busy_ && same(current_)) || std::any_of(queue_.begin(), queue_.end(), same)) return false;
+        queue_.push_back({offset, size});
+        cv_.notify_one();
+        return false;
+    }
+    // the range if it is in (and gone from here then); 0 bytes: read it yourself
+    std::size_t take(std::uint64_t offset, void *out, std::size_t size) {
+        std::lock_guard<std::mutex> lock(m_);
+        for (auto it = done_.begin(); it != done_.end(); ++it) {
+            if (it->offset != offset || it->size != size) continue;
+            const std::size_t got = std::min(size, it->data.size());
+            std::memcpy(out, it->data.data(), got);
+            done_.erase(it);
+            return got ? got : size + 1;  // read, but past the end: nothing to copy
+        }
+        return 0;
+    }
+
+private:
+    struct Request {
+        std::uint64_t offset;
+        std::size_t size;
+    };
+    struct Range {
+        std::uint64_t offset;
+        std::size_t size;
+        std::vector<std::uint8_t> data;
+    };
+    static constexpr std::size_t kKeep = 32;  // ranges read and not yet taken; the oldest go first
+
+    void run() {
+        std::unique_lock<std::mutex> lock(m_);
+        for (;;) {
+            cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+            if (stop_) return;
+            current_ = queue_.front();
+            queue_.pop_front();
+            busy_ = true;
+            lock.unlock();
+            std::vector<std::uint8_t> data(current_.size);
+            data.resize(read_at(file_, current_.offset, data.data(), data.size()));
+            lock.lock();
+            busy_ = false;
+            done_.push_back({current_.offset, current_.size, std::move(data)});
+            if (done_.size() > kKeep) done_.pop_front();
+        }
+    }
+
+    std::FILE *file_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Request> queue_;
+    std::deque<Range> done_;
+    Request current_{};
+    bool busy_ = false, stop_ = false;
+    std::thread worker_;  // last: starts once everything above is set up
+};
 
 std::uint32_t u32(const std::uint8_t *p) {
     std::uint32_t v;
@@ -68,7 +162,7 @@ void index_layer(std::uint32_t pvd_sector, std::uint32_t base) {
 
 }
 
-bool open(const std::string &path) {
+bool open(const std::string &path, bool background) {
     // opening another image (or the same one again) lets go of the previous file
     g_reader = nullptr;
     g_probe = nullptr;
@@ -83,14 +177,23 @@ bool open(const std::string &path) {
     const std::uint64_t size = static_cast<std::uint64_t>(ftello(g_file));
 #endif
     std::FILE *file = g_file;
-    return open(path, size, [file](std::uint64_t offset, void *out, std::size_t bytes) {
-#if defined(_WIN32)
-        _fseeki64(file, static_cast<long long>(offset), SEEK_SET);
-#else
-        fseeko(file, static_cast<off_t>(offset), SEEK_SET);
-#endif
-        return std::fread(out, 1, bytes, file);
-    });
+    std::shared_ptr<Background> ahead;
+    if (background) {
+        if (std::FILE *own = files::open(path, "rb")) ahead = std::make_shared<Background>(own);
+        else std::fprintf(stderr, "[disc] no second handle for reading ahead; reading at once\n");
+    }
+    Reader reader = [file, ahead](std::uint64_t offset, void *out, std::size_t bytes) {
+        if (ahead)
+            if (const std::size_t got = ahead->take(offset, out, bytes)) return got > bytes ? std::size_t{0} : got;
+        return read_at(file, offset, out, bytes);
+    };
+    Probe probe;
+    if (ahead) probe = [ahead](std::uint64_t offset, std::size_t bytes) { return ahead->probe(offset, bytes); };
+    // the index is read at once: the background starts with the game's own reads
+    const bool ok = open(path, size, reader);
+    g_probe = std::move(probe);
+    if (ahead) std::fprintf(stderr, "[disc] reading ahead on a thread of its own\n");
+    return ok;
 }
 
 bool open(const std::string &name, std::uint64_t size, Reader reader, Probe probe) {

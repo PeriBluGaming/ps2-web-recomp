@@ -51,6 +51,10 @@ struct Options {
     // (eerecomp --dynamic), compared with the words loaded from its executable
     std::string code_patches_path;
     std::string disc_path;
+    // read the disc image ahead on a thread of its own (interactive runs): a slow drive then stalls
+    // neither picture nor sound, but read timing follows the drive, so exact runs leave it off.
+    // PS2_DISC_THREAD=0 or 1 overrides it.
+    bool background_disc = false;
     bool trace_iop_modules = false;
     bool trace_iop_hle = false;
     std::string frames_dir;

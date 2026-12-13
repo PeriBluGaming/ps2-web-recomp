@@ -81,6 +81,9 @@ std::mutex g_write_mutex;
 std::condition_variable g_write_cv;
 std::vector<Record> g_pending;
 std::vector<EventJob> g_event_jobs;
+// seconds.csv lines: written by the writer thread too, never by the presenting thread (a write to a
+// busy hard disk held a present up to 260 ms)
+std::string g_second_lines;
 bool g_stopping = false;
 std::thread g_writer;
 
@@ -162,13 +165,20 @@ void write_header(std::FILE *f) {
 void writer_loop() {
     std::vector<Record> batch;
     std::vector<EventJob> jobs;
+    std::string seconds;
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(g_write_mutex);
             g_write_cv.wait_for(lock, std::chrono::milliseconds(500), [] { return g_stopping; });
             batch.swap(g_pending);
             jobs.swap(g_event_jobs);
-            if (batch.empty() && jobs.empty() && g_stopping) return;
+            seconds.swap(g_second_lines);
+            if (batch.empty() && jobs.empty() && seconds.empty() && g_stopping) return;
+        }
+        if (!seconds.empty()) {
+            std::fputs(seconds.c_str(), g_seconds);
+            std::fflush(g_seconds);
+            seconds.clear();
         }
         for (const Record &r : batch) write_frame(g_frames, r);
         std::fflush(g_frames);
@@ -546,19 +556,26 @@ void sample_second(double gpu_busy_ms) {
     const double span = t - last_t;
     if (span <= 0) return;
     // a thread registered later gets its column when the header is still unwritten
+    std::string line;
+    char cell[64];
     if (!columns) {
-        for (const Thread &th : g_threads) std::fprintf(g_seconds, ",cpu_%s_pct", th.name.c_str());
-        std::fprintf(g_seconds, "\n");
+        for (const Thread &th : g_threads) line += ",cpu_" + th.name + "_pct";
+        line += "\n";
         columns = g_threads.size();
     }
-    std::fprintf(g_seconds, "%.2f,%.1f,%.1f,%.0f", t, (cpu - last_cpu) / span * 100.0, (gpu_busy_ms - last_gpu) / (span * 10.0), resident_mb());
+    std::snprintf(cell, sizeof cell, "%.2f,%.1f,%.1f,%.0f", t, (cpu - last_cpu) / span * 100.0, (gpu_busy_ms - last_gpu) / (span * 10.0), resident_mb());
+    line += cell;
     for (std::size_t i = 0; i < columns && i < g_threads.size(); ++i) {
         const double s = thread_cpu_s(g_threads[i]);
-        std::fprintf(g_seconds, ",%.1f", (s - g_threads[i].last_s) / span * 100.0);
+        std::snprintf(cell, sizeof cell, ",%.1f", (s - g_threads[i].last_s) / span * 100.0);
+        line += cell;
         g_threads[i].last_s = s;
     }
-    std::fprintf(g_seconds, "\n");
-    std::fflush(g_seconds);
+    line += "\n";
+    {
+        std::lock_guard<std::mutex> lock(g_write_mutex);
+        g_second_lines += line;
+    }
     last_t = t;
     last_cpu = cpu;
     last_gpu = gpu_busy_ms;

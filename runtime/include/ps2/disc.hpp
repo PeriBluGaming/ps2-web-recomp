@@ -20,7 +20,9 @@ struct Entry {
 using Reader = std::function<std::size_t(std::uint64_t offset, void *out, std::size_t size)>;
 using Probe = std::function<bool(std::uint64_t offset, std::size_t size)>;
 
-bool open(const std::string &path);
+// background: read what the drive announces (ready()) on a thread of its own, so a slow drive
+// does not stall the game; the timing of reads then depends on the drive (not for exact runs).
+bool open(const std::string &path, bool background = false);
 bool open(const std::string &name, std::uint64_t size, Reader reader, Probe probe = {});
 bool is_open();
 bool read(std::uint32_t sector, std::uint32_t count, void *out);

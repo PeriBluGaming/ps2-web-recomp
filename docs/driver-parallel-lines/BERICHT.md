@@ -395,6 +395,36 @@ Ein Mod mit einem Code-Patch steht deshalb als „Needs rebuild“ auf der Seite
 
 **Stufe 2 (offen):** Das Port-Skript übernimmt eingeschaltete Code-Mods beim Neubau.
 
+## Hänger beim Laden (13.12.2026)
+
+In einer langen Spielsitzung mit Diagnose (86 944 Frames) gab es zwei Arten von Hängern:
+
+- **Bild hängt 195–263 ms.** Der Render-Thread war in dieser Zeit beschäftigt, die GPU aber nicht
+  (Erwerb, Anzeige und Warten jeweils unter 0,1 ms). Alle drei Hänger begannen 28–45 ms, nachdem die
+  Diagnose ihre Sekundenzeile (`seconds.csv`) geschrieben hatte – und das tat sie direkt auf dem
+  Render-Thread, mit `fflush`, auf eine Festplatte. Die Zeile wird jetzt nur noch zusammengesetzt und
+  dem Schreib-Thread der Diagnose übergeben, der die übrigen Dateien ohnehin schreibt. Betrifft nur
+  Läufe mit `PS2_DIAG`.
+- **Einzelne Disc-Lesezugriffe von 32–75 KB brauchten 119–170 ms** (das Abbild liegt auf einer
+  Festplatte, die erst suchen muss). Das betrifft auch normale Builds. Die Disc wird jetzt auf einem
+  eigenen Thread mit eigenem Datei-Handle gelesen: Das Laufwerk kündigt einen Bereich an
+  (`disc::ready`), der Thread liest ihn, und bis er da ist, wartet der Lesebefehl in emulierter Zeit –
+  wie auf der Konsole. Spiel und Ton laufen weiter.
+
+Der Hintergrund-Leser ist an, wenn im Fenster ohne Frame-Grenze gespielt wird (Launcher und
+`--window`). Läufe mit `--frames` und ohne Fenster lesen wie bisher sofort, damit Vergleichsläufe
+genau gleich bleiben. `PS2_DISC_THREAD=1` bzw. `=0` erzwingt das eine oder andere.
+
+Prüfung:
+
+- Vergleichslauf im Fenster, 12 000 Frames, Festplatte durch einen Lese-Job belastet: alte und neue
+  Version ohne Hänger (längster Frame 31,8 bzw. 31,9 ms). Das Abbild lag dabei im Datei-Cache von
+  Windows; ein „kalter“ Lesezugriff lässt sich ohne Administratorrechte nicht erzwingen. Mit dem
+  Hintergrund-Leser sank die Lesezeit im Emulations-Thread von 27 ms auf 5,5 ms (über den ganzen Lauf).
+- WWR 55 Bilder, Driver 60 Bilder ohne Unterschied, Zyklen unverändert; ctest 8/10 wie zuvor.
+- Linux (WSL, clang 18): ohne Warnungen, 9/10 Tests (gt3_state wie bisher), 1500 Frames headless mit
+  denselben Zyklen in beiden Builds.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
