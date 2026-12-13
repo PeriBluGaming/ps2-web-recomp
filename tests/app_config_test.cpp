@@ -1,6 +1,7 @@
 #include "app/config.hpp"
 #include "app/manifest.hpp"
 #include "app/paths.hpp"
+#include "theme_file.hpp"
 
 #include "ps2/files.hpp"
 
@@ -155,6 +156,33 @@ int main() {
     write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "graphics": {"vsync": "yes"}, "audio": {"device": 3}})");
     r = app::load_config(file, id, c);
     check(r.defaulted.size() == 2 && !c.vsync && c.audio_device.empty(), "unusable vsync and device fall back");
+
+    // the menus' theme: the player's choice in config.json, the look in theme.ini files
+    r = app::load_config(file, id, c);
+    check(c.menu_theme.empty(), "the game's own theme when absent");
+    c.menu_theme = "xbox";
+    check(app::save_config(file, id, c, error), "a theme choice is saved");
+    r = app::load_config(file, id, again);
+    check(r.defaulted.empty() && again.menu_theme == "xbox", "and loads again");
+    write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "menu": {"theme": "../evil"}})");
+    r = app::load_config(file, id, c);
+    check(r.defaulted.size() == 1 && c.menu_theme.empty(), "a theme name that is not a plain word falls back");
+    {
+        const std::string game = files::utf8(fs::path(files::native(dir)) / "build" / "theme.ini");
+        const std::string player = files::utf8(fs::path(files::native(dir)) / "player" / "theme.ini");
+        fs::create_directories(files::native(dir) / "build");
+        fs::create_directories(files::native(dir) / "player");
+        write_text(game, "; the build's\n[theme]\nbase = ps2\nbackground = pics/bg.png ; under the file\nbackground_dim = 35\n"
+                         "menu_opacity = 150\nwhat = 1\n[colors]\naccent = #F05A28\ntext = #F1F1F3\n");
+        write_text(player, "[theme]\nlogo = \"logo.png\"\n[colors]\naccent = #2EC4B6\n");
+        const ps2ui::theme::Look look = ps2ui::theme::load({game, files::utf8(fs::path(files::native(dir)) / "missing.ini"), player});
+        check(look.files.size() == 2 && look.base == "ps2" && look.background_dim == 35 && look.menu_opacity == -1, "theme files are read in order");
+        const auto same = [](const std::string &a, const fs::path &b) { return files::native(a).lexically_normal() == b.lexically_normal(); };
+        check(same(look.background, files::native(dir) / "build" / "pics" / "bg.png") && same(look.logo, files::native(dir) / "player" / "logo.png"),
+              "pictures are found next to the file that names them");
+        check(look.colors == "[colors]\naccent = #F05A28\ntext = #F1F1F3\naccent = #2EC4B6\n", "colours follow each other, the player's last");
+        check(look.problems.size() == 2, "unusable lines are named");
+    }
 
     // unusable values fall back to their defaults, one by one
     write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "disc": {"path": 42},

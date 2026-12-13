@@ -2,6 +2,7 @@
 
 #include "ps2/files.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -96,6 +97,13 @@ void read_values(const nlohmann::json &doc, Config &c, ConfigLoad &r) {
     if (const nlohmann::json *menu = object("menu")) {
         number(*menu, "menu", "dim", 0, 100, c.menu_dim);
         number(*menu, "menu", "opacity", 0, 100, c.menu_opacity);
+        if (const auto it = menu->find("theme"); it != menu->end()) {
+            const bool ok = it->is_string() && it->get_ref<const std::string &>().size() < 32 &&
+                            std::all_of(it->get_ref<const std::string &>().begin(), it->get_ref<const std::string &>().end(),
+                                        [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'); });
+            if (ok) c.menu_theme = it->get<std::string>();
+            else r.defaulted.push_back("menu.theme");
+        }
     }
     if (const nlohmann::json *in = object("input")) {
         number(*in, "input", "deadzone_left", 0, kMaxDeadzone, c.deadzone_left);
@@ -225,6 +233,7 @@ bool save_config(const std::string &file, const std::string &game_id, Config &c,
     doc["graphics"]["vsync"] = c.vsync;
     doc["menu"]["dim"] = c.menu_dim;
     doc["menu"]["opacity"] = c.menu_opacity;
+    doc["menu"]["theme"] = c.menu_theme;
     doc["input"]["deadzone_left"] = c.deadzone_left;
     doc["input"]["deadzone_right"] = c.deadzone_right;
     doc["input"]["rumble"] = c.rumble;

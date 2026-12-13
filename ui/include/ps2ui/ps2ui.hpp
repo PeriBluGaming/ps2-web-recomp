@@ -33,6 +33,9 @@ struct AppInfo {
     std::string region;
     std::string version;
     std::string theme = "ps2";
+    // theme.ini files read in order, later ones winning (the build's, then the player's); see
+    // ui/README.md. Missing files are fine.
+    std::vector<std::string> theme_files;
     std::string storage;  // where configuration and memory cards are kept
 };
 
@@ -56,6 +59,7 @@ struct Settings {
     bool mute = false;
     std::string audio_device;  // by name; empty: the system's default
     int menu_dim = 60, menu_opacity = 100;  // percent
+    std::string menu_theme;  // the menus' look: empty for the game's own, else a console theme name
     int deadzone_left = 0, deadzone_right = 0;  // percent of a stick's travel, 0 to 50
     int rumble = 100;                           // percent
 };

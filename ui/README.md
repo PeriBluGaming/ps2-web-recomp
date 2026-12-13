@@ -135,6 +135,40 @@ default Cross key reads "Y" on a German keyboard. The defaults are the keys the 
 (see the main README). A game started from the command line has the same rows in its in-game menu;
 there the changes last for that run only.
 
+## Themes
+
+Both menus are drawn in one of recomp-ui's console themes (`ps2`, `psx`, `psp`, `xbox`,
+`gamecube`, `dreamcast`, `saturn`, `n64`, ...), named by the build's manifest (`"theme"`). On top of
+it a game can bring its own look in `theme.ini` files, read in this order, later keys winning:
+
+1. `theme/theme.ini` next to the program: the look the build ships with;
+2. `theme/theme.ini` in the game's configuration folder (see below): the player's changes.
+
+```ini
+[theme]
+base = ps2                  ; the console theme underneath
+background = background.png ; PNG behind the main menu, filling the window (cut to fit)
+background_dim = 35         ; percent the background is darkened behind the menu (default 45)
+logo = logo.png             ; PNG left of the main menu, where the window leaves room for it
+menu_opacity = 92           ; percent, the main menu's panels (default 100)
+
+[colors]                    ; recomp-ui's colour tokens, #RRGGBB or #RRGGBBAA
+accent = #F05A28
+```
+
+Picture paths are relative to the file that names them. The colour tokens are `background`,
+`background2`, `panel`, `panel_hovered`, `control`, `control_hovered`, `border`, `accent`,
+`accent_dim`, `accent_text`, `accent2`, `text`, `text_muted`, `good`, `warn` and `focus_ring`; a
+token no file sets keeps the console theme's colour. Pictures are PNG only, at most 32 MB and 8192
+pixels a side; a missing or unusable picture, key or colour is skipped and named in the log
+(`[ui] theme ...`), the menu goes on without it. Background and logo belong to the main menu; the
+in-game menu takes the colours.
+
+Graphics: **Menu theme** (saved as `menu.theme`) chooses between the game's look ("Game", the
+default) and the plain console themes; a console theme leaves out the game's colours but keeps its
+pictures. It takes effect at once. A game started from the command line has no theme files and
+uses the manifest's console theme.
+
 ## Configuration and memory cards
 
 Each game has its own folder, named by its game id from the manifest:
@@ -152,7 +186,7 @@ and Play stays unavailable.
 
 `config.json` is versioned (`format_version`), names its game (`game_id`), holds the disc image,
 the memory card, the window and the settings (`graphics.render_scale`, `graphics.widescreen`,
-`graphics.vsync`, `audio.volume`, `audio.mute`, `audio.device`, `menu.dim`, `menu.opacity`) and the controls (`input.keyboard`,
+`graphics.vsync`, `audio.volume`, `audio.mute`, `audio.device`, `menu.dim`, `menu.opacity`, `menu.theme`) and the controls (`input.keyboard`,
 `input.controller`, `input.deadzone_left`, `input.deadzone_right`, `input.rumble`; a control
 that is not listed keeps its default), and keeps keys it does not know, so later versions can add settings to the same file. It is written through a temporary
 file. A file that is not valid JSON is kept as `config.json.bad-<time>` and the defaults are used;

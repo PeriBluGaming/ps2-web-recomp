@@ -111,6 +111,7 @@ ps2ui::Settings current_settings(const App &a) {
     s.audio_device = a.config.audio_device;
     s.menu_dim = a.config.menu_dim;
     s.menu_opacity = a.config.menu_opacity;
+    s.menu_theme = a.config.menu_theme;
     s.deadzone_left = a.config.deadzone_left;
     s.deadzone_right = a.config.deadzone_right;
     s.rumble = a.config.rumble;
@@ -149,6 +150,7 @@ void change_settings(App &a, const ps2ui::Settings &s) {
     set_audio_device(s.audio_device);
     a.config.menu_dim = s.menu_dim;
     a.config.menu_opacity = s.menu_opacity;
+    a.config.menu_theme = s.menu_theme;
     a.config.deadzone_left = std::clamp(s.deadzone_left, 0, kMaxDeadzone);
     a.config.deadzone_right = std::clamp(s.deadzone_right, 0, kMaxDeadzone);
     a.config.rumble = std::clamp(s.rumble, 0, 100);
@@ -304,6 +306,9 @@ int run_main_menu(const MenuArgs &args) {
     if (!a.manifest.programs.empty()) info.region = dc::region_of(a.manifest.programs[0].serial);
     info.version = PS2_VERSION;
     info.theme = a.manifest.theme;
+    // the build's look next to the program, then the player's in the game's folder
+    info.theme_files = {ps2::files::utf8(ps2::files::native(executable_dir()) / "theme" / "theme.ini"),
+                        ps2::files::utf8(ps2::files::native(a.storage.config_dir) / "theme" / "theme.ini")};
     info.storage = std::string(a.storage.portable ? "Portable mode: " : "User folder: ") + a.storage.config_dir;
     ps2ui::set_app_info(info);
     ps2ui::show_main_menu();

@@ -1,13 +1,16 @@
 #include "ps2ui/ps2ui.hpp"
 
 #include "recomp_adapter.hpp"
+#include "theme_file.hpp"
 
+#include "ps2/files.hpp"
 #include "ps2/system.hpp"
 
 #include <SDL.h>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
 #include <imgui_impl_wgpu.h>
+#include <stb_image.h>
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
 
@@ -33,6 +36,7 @@ constexpr const char *kVolume = "settings.volume";
 constexpr const char *kMute = "settings.mute";
 constexpr const char *kVsync = "settings.vsync";
 constexpr const char *kAudioDevice = "settings.audio_device";
+constexpr const char *kMenuTheme = "settings.menu_theme";
 constexpr const char *kDeadLeft = "settings.deadzone_left";
 constexpr const char *kDeadRight = "settings.deadzone_right";
 constexpr const char *kRumble = "settings.rumble";
@@ -89,6 +93,17 @@ struct State {
     // the output device row's choices (the first is the default) and the names they stand for
     std::vector<std::string> device_labels{"System default"}, device_names{""};
     std::vector<const char *> device_choices;
+    // the look: the game's theme files, its pictures, and the console theme the menus use now
+    theme::Look look;
+    std::string theme_name = "ps2";
+    std::vector<std::string> theme_names, theme_labels;  // the theme row: "" (the game's) first
+    std::vector<const char *> theme_choices;
+    struct Image {
+        WGPUTexture texture = nullptr;
+        WGPUTextureView view = nullptr;
+        int width = 0, height = 0;
+        std::string path;
+    } background, logo;
     // the Controls pages: their rows' keys and labels (label and current binding)
     InputHost input;
     char key_ids[kMaxKeyRows][24] = {}, pad_ids[kMaxPadRows][24] = {};
@@ -249,11 +264,127 @@ void draw_path_entry(std::uint32_t width) {
 
 bool toast_visible() { return g.toast_until && SDL_GetTicks64() < g.toast_until; }
 
+// ---- the look: console theme, colours and pictures (theme.ini, ui/README.md)
+
+void release(State::Image &image) {
+    if (image.view) wgpuTextureViewRelease(image.view);
+    if (image.texture) wgpuTextureRelease(image.texture);
+    image = {};
+}
+
+// A PNG as a texture ImGui can draw. Pictures are the player's or the build's files: PNG only, at
+// most 32 MB and 8192 pixels a side.
+bool load_image(const std::string &path, State::Image &out, std::string &error) {
+    std::vector<std::uint8_t> bytes;
+    if (!ps2::files::read_all(path, bytes, 32u << 20, &error)) return false;
+    int w = 0, h = 0, n = 0;
+    if (!stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &n)) {
+        error = std::string("not a PNG picture (") + stbi_failure_reason() + ")";
+        return false;
+    }
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192) {
+        error = "larger than 8192 pixels";
+        return false;
+    }
+    unsigned char *pixels = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &n, 4);
+    if (!pixels) {
+        error = stbi_failure_reason();
+        return false;
+    }
+    WGPUTextureDescriptor desc = {};
+    desc.dimension = WGPUTextureDimension_2D;
+    desc.size = {static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h), 1};
+    desc.sampleCount = 1;
+    desc.mipLevelCount = 1;
+    desc.format = WGPUTextureFormat_RGBA8Unorm;
+    desc.usage = WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding;
+    out.texture = wgpuDeviceCreateTexture(static_cast<WGPUDevice>(g.gpu.device), &desc);
+    WGPUTexelCopyTextureInfo dst = {};
+    dst.texture = out.texture;
+    dst.aspect = WGPUTextureAspect_All;
+    WGPUTexelCopyBufferLayout layout = {};
+    layout.bytesPerRow = static_cast<std::uint32_t>(w) * 4;
+    layout.rowsPerImage = static_cast<std::uint32_t>(h);
+    wgpuQueueWriteTexture(static_cast<WGPUQueue>(g.gpu.queue), &dst, pixels, static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4, &layout, &desc.size);
+    stbi_image_free(pixels);
+    out.view = wgpuTextureCreateView(out.texture, nullptr);
+    out.width = w;
+    out.height = h;
+    out.path = path;
+    return true;
+}
+
+// Loads a picture once: ImGui keeps a binding per texture view, so a view is never replaced.
+void use_image(const std::string &path, State::Image &image, const char *what) {
+    if (path == image.path || !image.path.empty()) return;
+    if (path.empty()) return;
+    std::string error;
+    if (load_image(path, image, error)) std::fprintf(stderr, "[ui] theme %s %dx%d: %s\n", what, image.width, image.height, path.c_str());
+    else std::fprintf(stderr, "[ui] theme %s not used: %s: %s\n", what, path.c_str(), error.c_str());
+}
+
+// The main menu's backdrop over the background picture: the theme's, or a default.
+void main_backdrop() {
+    const int dim = g.look.background_dim >= 0 ? g.look.background_dim : (g.background.view ? 45 : 60);
+    recomp::set_backdrop(g.main_menu, dim, g.look.menu_opacity >= 0 ? g.look.menu_opacity : 100);
+}
+
+// The console theme and the colours both menus use now: the game's own look, or the console
+// theme the player chose (its plain colours; the pictures stay).
+void apply_look() {
+    const std::string choice = g.host.get ? g.host.get().menu_theme : std::string();
+    const bool own = choice.empty();
+    g.theme_name = own ? (g.look.base.empty() ? (g.app.theme.empty() ? "ps2" : g.app.theme) : g.look.base) : choice;
+    recomp::set_theme(g.main_menu, g.theme_name.c_str());
+    recomp::set_theme(g.game_menu, g.theme_name.c_str());
+    const int colors = recomp::set_color_overrides(own ? g.look.colors.c_str() : "");
+    std::fprintf(stderr, "[ui] menu theme %s%s, %d colours\n", g.theme_name.c_str(), own ? " (the game's)" : "", colors);
+}
+
+void load_look(const std::vector<std::string> &files) {
+    g.look = theme::load(files);
+    for (const std::string &f : g.look.files) std::fprintf(stderr, "[ui] theme file %s\n", f.c_str());
+    for (const std::string &p : g.look.problems) std::fprintf(stderr, "[ui] theme: %s\n", p.c_str());
+    use_image(g.look.background, g.background, "background");
+    use_image(g.look.logo, g.logo, "logo");
+    apply_look();
+    main_backdrop();
+}
+
+ImTextureID texture_id(const State::Image &image) { return static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(image.view)); }
+
+// Behind the main menu: the background picture, filling the window (cut to fit, never stretched).
+void draw_background() {
+    if (!g.background.view) return;
+    const ImVec2 d = ImGui::GetIO().DisplaySize;
+    const float scale = std::max(d.x / static_cast<float>(g.background.width), d.y / static_cast<float>(g.background.height));
+    const float w = static_cast<float>(g.background.width) * scale, h = static_cast<float>(g.background.height) * scale;
+    const ImVec2 p0((d.x - w) * 0.5f, (d.y - h) * 0.5f);
+    ImGui::GetBackgroundDrawList()->AddImage(texture_id(g.background), p0, ImVec2(p0.x + w, p0.y + h));
+}
+
+// The logo beside the main menu, in the room left of its panel (the panel's size as recomp-ui
+// makes it); without room there is none.
+void draw_logo() {
+    if (!g.logo.view) return;
+    const ImVec2 d = ImGui::GetIO().DisplaySize;
+    const float s = std::clamp(std::min(d.x, d.y) / 720.0f, 1.0f, 3.0f);
+    const float margin = 24.0f * s;
+    const float panel = std::min(d.x - margin * 2.0f, 780.0f * s);
+    const float side = (d.x - panel) * 0.5f;
+    if (side < 120.0f * s) return;
+    const float box_w = side - margin * 1.5f, box_h = d.y * 0.4f;
+    const float scale = std::min(box_w / static_cast<float>(g.logo.width), box_h / static_cast<float>(g.logo.height));
+    const float w = static_cast<float>(g.logo.width) * scale, h = static_cast<float>(g.logo.height) * scale;
+    const ImVec2 p0((side - w) * 0.5f, margin + 8.0f * s);
+    ImGui::GetBackgroundDrawList()->AddImage(texture_id(g.logo), p0, ImVec2(p0.x + w, p0.y + h));
+}
+
 // ---- the settings, the same rows in both menus
 
 bool is_setting(const char *key) {
     return !std::strcmp(key, kScale) || !std::strcmp(key, kWidescreen) || !std::strcmp(key, kFullscreen) || !std::strcmp(key, kVolume) ||
-           !std::strcmp(key, kMute) || !std::strcmp(key, kVsync) || !std::strcmp(key, kAudioDevice) || !std::strcmp(key, kDeadLeft) || !std::strcmp(key, kDeadRight) || !std::strcmp(key, kRumble);
+           !std::strcmp(key, kMute) || !std::strcmp(key, kVsync) || !std::strcmp(key, kAudioDevice) || !std::strcmp(key, kMenuTheme) || !std::strcmp(key, kDeadLeft) || !std::strcmp(key, kDeadRight) || !std::strcmp(key, kRumble);
 }
 
 bool setting_enabled(const char *key) {
@@ -273,6 +404,10 @@ bool settings_get(void *, const char *key, int *out) {
     else if (!std::strcmp(key, kVolume)) *out = s.volume;
     else if (!std::strcmp(key, kMute)) *out = s.mute;
     else if (!std::strcmp(key, kVsync)) *out = s.vsync;
+    else if (!std::strcmp(key, kMenuTheme)) {
+        const auto it = std::find(g.theme_names.begin(), g.theme_names.end(), s.menu_theme);
+        *out = it == g.theme_names.end() ? 0 : static_cast<int>(it - g.theme_names.begin());
+    }
     else if (!std::strcmp(key, kAudioDevice)) {
         const auto it = std::find(g.device_names.begin(), g.device_names.end(), s.audio_device);
         *out = it == g.device_names.end() ? 0 : static_cast<int>(it - g.device_names.begin());
@@ -296,6 +431,7 @@ bool settings_set(void *, const char *key, int value) {
     else if (!std::strcmp(key, kVolume)) s.volume = std::clamp(value, 0, 100);
     else if (!std::strcmp(key, kMute)) s.mute = value != 0;
     else if (!std::strcmp(key, kVsync)) s.vsync = value != 0;
+    else if (!std::strcmp(key, kMenuTheme)) s.menu_theme = g.theme_names[static_cast<std::size_t>(std::clamp(value, 0, static_cast<int>(g.theme_names.size()) - 1))];
     else if (!std::strcmp(key, kAudioDevice)) s.audio_device = g.device_names[static_cast<std::size_t>(std::clamp(value, 0, static_cast<int>(g.device_names.size()) - 1))];
     else if (!std::strcmp(key, kDeadLeft)) s.deadzone_left = std::clamp(value, 0, 50);
     else if (!std::strcmp(key, kDeadRight)) s.deadzone_right = std::clamp(value, 0, 50);
@@ -303,6 +439,7 @@ bool settings_set(void *, const char *key, int value) {
     else if (!std::strcmp(key, recomp::key_menu_dim)) s.menu_dim = std::clamp(value, 0, 100);
     else s.menu_opacity = std::clamp(value, 0, 100);
     g.host.set(s);
+    if (!std::strcmp(key, kMenuTheme)) apply_look();
     return true;
 }
 
@@ -342,8 +479,17 @@ void settings_rows(recomp::Row *rows) {
     rows[6] = {kAudioDevice, "Audio", "Output device", "Where the sound plays. Switches at once.", recomp::RowKind::choice};
     rows[6].choices = g.device_choices.data();
     rows[6].choice_count = g.device_choices.size();
+    if (g.theme_choices.empty()) {
+        g.theme_names = {""};
+        g.theme_labels = {"Game"};
+        for (const theme::Choice &c : theme::choices()) g.theme_names.push_back(c.name), g.theme_labels.push_back(c.label);
+        for (const std::string &label : g.theme_labels) g.theme_choices.push_back(label.c_str());
+    }
+    rows[7] = {kMenuTheme, "Graphics", "Menu theme", "The menus' colours: the game's own, or a console's.", recomp::RowKind::choice};
+    rows[7].choices = g.theme_choices.data();
+    rows[7].choice_count = g.theme_choices.size();
 }
-constexpr std::size_t kSettingsRows = 7;
+constexpr std::size_t kSettingsRows = 8;
 
 recomp::Menu *current_menu() { return g.main_visible ? g.main_menu : g.game_menu; }
 
@@ -530,8 +676,11 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
     refresh_input_text();
     if (g.bind_kind && SDL_GetTicks64() - g.bind_since > kBindWait) end_binding("Nothing changed", bind_text(g.bind_kind, g.bind_row));
     if (g.panel) draw_panel(width, height);
-    // the menu (or its toast) of the current screen
+    // the menu (or its toast) of the current screen; on the main menu the theme's pictures: the
+    // background under recomp-ui's backdrop, the logo over it (both behind the menu's panel)
+    if (g.main_visible && recomp::is_open(g.main_menu)) draw_background();
     recomp::draw(current_menu());
+    if (g.main_visible && recomp::is_open(g.main_menu)) draw_logo();
     if (g.path_open) draw_path_entry(width);
     ImGui::Render();
     ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), static_cast<WGPURenderPassEncoder>(pass));
@@ -674,7 +823,7 @@ void refresh_main_text() {
 void create_main_menu() {
     refresh_main_text();
     static const char *const licenses_desc = "Dear ImGui (MIT), recomp-ui (MIT), SDL2 (zlib), wgpu-native (MIT / Apache-2.0), nlohmann/json (MIT), "
-                                             "Native File Dialog Extended (zlib). No game data is part of this program.";
+                                             "Native File Dialog Extended (zlib), stb_image (public domain / MIT). No game data is part of this program.";
     static const char *const play_path_desc = "Type or paste the path of the disc image.";
     static const char *const mods_desc = "Placeholder. Mod support arrives in a later milestone.";
     static const char *const quit_desc = "Close the program. Press twice.";
@@ -703,7 +852,8 @@ void create_main_menu() {
     hooks.visibility = main_visibility;
     const std::string subtitle = g.app.subtitle.empty() ? g.app.game_id : g.app.subtitle;
     refresh_settings_text();
-    g.main_menu = recomp::create_menu({g.app.title.c_str(), subtitle.c_str(), g.app.theme.c_str()}, rows.data(), rows.size(), hooks);
+    g.main_menu = recomp::create_menu({g.app.title.c_str(), subtitle.c_str(), g.theme_name.c_str()}, rows.data(), rows.size(), hooks);
+    main_backdrop();
 }
 
 // ---- the in-game menu
@@ -751,7 +901,7 @@ void create_game_menu() {
     hooks.get_int = settings_get;
     hooks.set_int = settings_set;
     refresh_settings_text();
-    g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused", g.app.theme.c_str()}, extra.data(), extra.size(), hooks);
+    g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused", g.theme_name.c_str()}, extra.data(), extra.size(), hooks);
 }
 
 // The menus again, with the rows they show now: the in-game menu at once (unless it is open),
@@ -823,6 +973,8 @@ void shutdown() {
     recomp::destroy(g.game_menu);
     g.main_menu = g.game_menu = nullptr;
     ImGui_ImplWGPU_Shutdown();
+    release(g.background);
+    release(g.logo);
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
     g.active = false;
@@ -911,6 +1063,7 @@ bool captures_pads() { return g.active && (g.main_visible || g.path_open || reco
 void set_app_info(const AppInfo &info) {
     g.app = info;
     refresh_main_text();
+    load_look(info.theme_files);
     // the in-game menu was made at init with the default title: make it again with the game's
     rebuild_menus();
 }

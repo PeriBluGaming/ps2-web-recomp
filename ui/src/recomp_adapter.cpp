@@ -1,6 +1,7 @@
 #include "recomp_adapter.hpp"
 
 #include "recomp_runtime_ui.h"
+#include "common/launcher_theme_overrides.h"
 
 #include <cstdio>
 #include <cstring>
@@ -17,7 +18,8 @@ const char *const key_menu_opacity = RECOMP_RUNTIME_UI_KEY_MENU_OPACITY;
 struct Menu {
     RecompRuntimeUi *ui = nullptr;
     Hooks hooks;
-    std::string title, subtitle, theme;
+    std::string title, subtitle;
+    char theme[32] = "ps2";  // the menu reads it each frame, so it can change in place
     std::vector<RecompRuntimeUiItem> items;  // our own rows (the whole menu, or the extra rows)
     RecompRuntimeUiConfig config{};
     RecompRuntimeUiStandardConfig standard{};
@@ -136,10 +138,10 @@ RecompRuntimeUiItem to_item(const Row &row) {
 void fill_config(Menu *m, RecompRuntimeUiConfig &c, const MenuText &text) {
     m->title = text.title ? text.title : "";
     m->subtitle = text.subtitle ? text.subtitle : "";
-    m->theme = text.theme && *text.theme ? text.theme : "ps2";
+    std::snprintf(m->theme, sizeof m->theme, "%s", text.theme && *text.theme ? text.theme : "ps2");
     c.title = m->title.c_str();
     c.subtitle = m->subtitle.c_str();
-    c.theme = m->theme.c_str();
+    c.theme = m->theme;
     c.accept_label = "Enter";
     c.back_label = "Esc";
     c.callbacks.context = m;
@@ -233,6 +235,19 @@ const char *selected_key(Menu *m) {
     RecompRuntimeUiRowView view{};
     if (!recomp_runtime_ui_view_row(m->ui, recomp_runtime_ui_view_selected_row(m->ui), &view) || !view.item) return nullptr;
     return view.item->key;
+}
+
+void set_theme(Menu *m, const char *theme) {
+    if (m) std::snprintf(m->theme, sizeof m->theme, "%s", theme && *theme ? theme : "ps2");
+}
+
+int set_color_overrides(const char *ini_text) {
+    LauncherThemeOverrides parsed;
+    const int count = launcher_theme_overrides_parse(ini_text ? ini_text : "", &parsed);
+    // recomp-ui keeps one set for the process, filled from a file only; the object is its own
+    // (non-const) static, so writing through the pointer it hands out is sound
+    *const_cast<LauncherThemeOverrides *>(launcher_theme_game_overrides()) = parsed;
+    return count;
 }
 
 void set_backdrop(Menu *m, int dim, int opacity) {

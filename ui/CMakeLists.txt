@@ -28,15 +28,17 @@ add_library(ps2ui_vendor STATIC
     "${PS2UI_RECOMP_UI}/common/recomp_runtime_ui.c"
     "${PS2UI_RECOMP_UI}/common/recomp_runtime_settings.c"
     "${PS2UI_RECOMP_UI}/common/launcher_theme_overrides.c"
-    "${PS2UI_RECOMP_UI}/common/backends/imgui/runtime_ui_imgui.cpp")
+    "${PS2UI_RECOMP_UI}/common/backends/imgui/runtime_ui_imgui.cpp"
+    # stb_image (public domain / MIT), PNG only: the menus' theme pictures
+    src/stb_image_impl.c)
 target_include_directories(ps2ui_vendor PUBLIC
-    "${PS2UI_IMGUI}" "${PS2UI_IMGUI}/backends" "${PS2UI_RECOMP_UI}"
+    "${PS2UI_IMGUI}" "${PS2UI_IMGUI}/backends" "${PS2UI_RECOMP_UI}" "${CMAKE_SOURCE_DIR}/third_party/stb"
     PRIVATE "${PS2UI_RECOMP_UI}/common" "${PS2_WGPU_DIR}/include")
 target_compile_definitions(ps2ui_vendor PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
 set_target_properties(ps2ui_vendor PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON CXX_STANDARD 17)
 target_link_libraries(ps2ui_vendor PUBLIC SDL2::SDL2)
 
-add_library(ps2ui STATIC src/ps2ui.cpp src/recomp_adapter.cpp src/file_dialog.cpp)
+add_library(ps2ui STATIC src/ps2ui.cpp src/recomp_adapter.cpp src/file_dialog.cpp src/theme_file.cpp)
 target_include_directories(ps2ui PUBLIC include PRIVATE "${PS2_WGPU_DIR}/include")
 target_compile_options(ps2ui PRIVATE -Wall -Wextra)
 target_link_libraries(ps2ui PUBLIC ps2runtime SDL2::SDL2 PRIVATE ps2ui_vendor)

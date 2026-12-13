@@ -10,7 +10,7 @@
 //     "window": { "width": 1280, "height": 720, "fullscreen": false },
 //     "graphics": { "render_scale": 2, "widescreen": true, "vsync": false },
 //     "audio": { "volume": 100, "mute": false, "device": "" },
-//     "menu": { "dim": 60, "opacity": 100 },
+//     "menu": { "dim": 60, "opacity": 100, "theme": "" },
 //     "input": { "keyboard": { "cross": ["Z"], ... }, "controller": { "cross": "a", ... },
 //                "deadzone_left": 0, "deadzone_right": 0, "rumble": 100 }
 //   }
@@ -48,6 +48,7 @@ struct Config {
     bool mute = false;
     std::string audio_device;  // the output device's name; empty: the system's default
     int menu_dim = 60, menu_opacity = 100;  // the in-game menu's backdrop, percent
+    std::string menu_theme;  // the menus' look: empty for the game's own, else a console theme name
     std::map<std::string, std::vector<std::string>> keyboard;  // control -> key names
     std::map<std::string, std::string> controller;              // control -> controller input name
     int deadzone_left = 0, deadzone_right = 0;  // percent of the stick's travel, 0 to kMaxDeadzone

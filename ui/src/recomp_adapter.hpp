@@ -75,6 +75,11 @@ bool confirm(Menu *menu, const char *key, const char *prompt);
 void set_toast(Menu *menu, const char *title, const char *body);
 // The key of the row the selection is on; nullptr for a section or folder row.
 const char *selected_key(Menu *menu);
+// The console theme a menu is drawn in (recomp-ui's names: ps2, psx, xbox, ...), from the next frame.
+void set_theme(Menu *menu, const char *theme);
+// Colours over every menu's console theme: recomp-ui's [colors] entries ("accent = #RRGGBB" lines
+// under a [colors] header); empty text removes them. Returns how many entries were usable.
+int set_color_overrides(const char *ini_text);
 // The in-game menu's backdrop: how dark the game gets behind it and how opaque the menu is, percent.
 void set_backdrop(Menu *menu, int dim, int opacity);
 
