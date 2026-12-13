@@ -212,7 +212,7 @@ Geprüft:
 
 Absicherung: Driver 60 Bilder bit-identisch mit unveränderten Zyklen, WWR 55 Bilder bit-identisch, ctest 8/10 wie bisher.
 
-**Nicht geprüft**, weil es gezieltes Fahren braucht: Missionen ab der ersten, Zwischensequenzen zwischen den Missionen sowie das Scheitern und Wiederholen einer Mission. Ohne Eingabe scheitert die erste Mission nicht; das Auto steht, und die Polizei kreist.
+**Nicht geprüft**, weil es gezieltes Fahren braucht: Missionen ab der ersten, Zwischensequenzen zwischen den Missionen sowie das Scheitern und Wiederholen einer Mission. Ohne Eingabe scheitert die erste Mission in den ersten Minuten nicht; das Auto steht, und die Polizei kreist. (Nachtrag: Sie scheitert nach gut 3 Minuten, siehe „Automatischer Missionstest“.)
 
 ## Lichtmaske bei Nacht (13.12.2026)
 
@@ -469,7 +469,35 @@ Bildes in einem Durchgang laufen. Maßgeblich ist die Messung im Fenster.
 Rest: In einzelnen dichten Stellen der Stadt fällt 3× noch auf 37–42 fps. 2× läuft durchgehend mit vollen
 50 fps.
 
+## Automatischer Missionstest (13.12.2026)
+
+Bisher hieß es, die erste Mission scheitere ohne Eingabe nicht. Das stimmte nur für die ersten Minuten:
+Ohne Eingabe steht das Auto, der Kunde stirbt (das Ziel wechselt auf „Your client's dead. Get to Hunt's
+Point.“), und die Polizei schießt das Auto zusammen. Nach gut 3 Minuten ist die Lebensanzeige leer, die
+Mission scheitert, und das Spiel bietet „Restart“ und „Profiles“ an.
+
+Daraus entstand ein deterministischer Test im Driver-Repository (`scripts/missionen-test.sh`): 31 000
+Bilder ohne Fenster, etwa 7 Minuten.
+
+| Bild | Inhalt |
+|---|---|
+| 0–5 700 | Logos, Sprache, Memory-Card-Hinweise, ohne Profil weiter |
+| bis 7 000 | Zwischensequenz: Times Square, Verfolgung, Taxi-Unfall |
+| 7 000 | Mission „Lose the cops. Drop the punk in Harlem.“ mit HUD |
+| um 15 500 | Mission gescheitert, Auswahl „Restart“ / „Profiles“ |
+| 18 000 | „Restart“: Zwischensequenz und Mission ein zweites Mal |
+| um 28 000 | zweites Scheitern |
+
+Der Test prüft: Ende bei Bild 31 000, keine nicht übersetzten Code-Einsprünge (`--misses` bleibt leer),
+keine Warnungen, 62 Bilder. Mit einem Referenz-Ordner vergleicht er jedes Bild. Zwei Läufe ergaben
+dieselben 182 851 100 944 Zyklen und dieselben Bilder. Von Hand geprüft wurden zusätzlich die Auswahl
+„Restart“/„Profiles“ auf dem Fehlschlag-Bildschirm und, mit dem eigenen Spielstand, die Werkstatt mit der
+Pager-Meldung für den nächsten Job.
+
+Weiterhin **nicht automatisch prüfbar**: eine Mission erfolgreich abschließen und die Missionen danach.
+Dafür muss man gezielt durch die Stadt fahren; das bleibt dem Spieltest.
+
 ## Offene Punkte
 
-- Missionen ab der ersten, Zwischensequenzen zwischen den Missionen sowie Scheitern und Wiederholen einer Mission sind noch nicht geprüft; das geht nur im Spieltest. Menüs, Videos, Optionen, Speichern und Laden sind geprüft (siehe oben).
+- Eine Mission erfolgreich abschließen, die Missionen danach und die Zwischensequenzen zwischen ihnen sind nicht geprüft; das geht nur im Spieltest. Scheitern und Neustart der ersten Fahrmission prüft der Missionstest (siehe oben).
 - 3× erreicht auf der RTX 2060 SUPER im Schnitt 49,3 fps, an dichten Stellen der Stadt 37–42 fps (siehe „Dreifache Auflösung“). Der größte Posten ist das Rastern selbst, vor allem das Abtasten der Texturen (etwa 8 ms von 19 ms). Für weitere Schritte wäre ein GPU-Profiler (z. B. Nsight Graphics) nötig, um Registerdruck und Auslastung der Shader zu sehen.
