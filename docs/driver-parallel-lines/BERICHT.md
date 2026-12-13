@@ -235,6 +235,31 @@ Wo beide Seiten den Tiefentest bestehen, heben sie sich auf. Die Farbe wird übe
   - Driver: 34 von 60 Bildern, meist genau eine Stufe des 16-Bit-Puffers.
 - ctest unter Windows: unverändert 8/10, mit den bekannten Fehlschlägen gt3_state und gt3_core.
 
+## Einstellungen im Hauptmenü (13.12.2026)
+
+Hauptmenü und F2-Menü haben jetzt Einstellungen, die wirken (Commit `9564103`). Settings war bisher ein Platzhalter.
+
+| Bereich | Zeile | Wirkung |
+|---|---|---|
+| Graphics | Internal resolution (1×, 2×, 3×) | beim Start der Grafik. Weicht die Wahl im Hauptmenü von der laufenden ab, startet „Start game“ das Programm einmal neu und geht direkt ins Spiel. Im Spiel gilt sie nach der Rückkehr ins Hauptmenü. |
+| Graphics | Widescreen (16:9) | beim Spielstart: Driver liest die Bildformat-Einstellung der Konsole beim Booten |
+| Graphics | Fullscreen | sofort, wie F11 |
+| Audio | Volume (0–100 %) | sofort, auf quadratischer Kurve: 50 % ist ein Viertel des Pegels, damit die Stufen gleichmäßig klingen |
+| Audio | Mute | sofort |
+
+- **Speicherung:** Alles landet in `config.json` des Spiels (`graphics`, `audio`, dazu die Abdunkelung des F2-Menüs). Das Format bleibt Version 1. Ältere Builds lesen die Datei weiter und behalten die neuen Schlüssel.
+- **Vorrang:** `--widescreen` auf der Kommandozeile oder die Umgebungsvariable `PS2_SCALE` haben Vorrang. Die betroffene Zeile ist dann gesperrt und nennt den Grund.
+- **Kommandozeile:** Beim Start über die Kommandozeile bietet das F2-Menü Lautstärke, Stumm und Vollbild für diesen Lauf an. Gespeichert wird dabei nichts.
+- **Startskript:** Es öffnet das Menü jetzt ohne `PS2_SCALE` und ohne `--widescreen`. Die bisherigen Werte (2×, 16:9) stehen in der Konfiguration.
+- **Nebenbei behoben:** Das F2-Menü trug den Standardtitel „PS2 Recomp“ statt des Spieltitels.
+
+**Absicherung:**
+- Bedienung mit echten Tastenereignissen und Screenshots: Werte ändern sich, „Saved“ erscheint, die Hinweise auf den Neustart stehen an der richtigen Stelle.
+- Ablauf: Auflösung umstellen, Start game, ein Neustart direkt ins Spiel mit 2×, Rückkehr ins Hauptmenü wieder mit 2×. Zwei Durchgänge Spielen und Zurück, kein Prozess bleibt übrig.
+- Lautstärke gemessen: Dieselbe Spielszene ist bei 50 % genau 4-mal leiser im Pegel (2105 → 530). Bei 100 % geht der Ton unverändert ans Gerät.
+- WWR-Hauptmenü ebenfalls geprüft. Neue Tests für Speichern und Laden der Einstellungen und für ungültige Werte.
+- WWR und Driver bleiben bild- und zyklengleich. ctest: 8/10 wie bisher, mit den bekannten Fehlschlägen gt3_state und gt3_core.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
