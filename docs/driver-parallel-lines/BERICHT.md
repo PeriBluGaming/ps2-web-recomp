@@ -316,6 +316,33 @@ Zwei weitere Einstellungen im Hauptmenü und im F2-Menü (Commit `6b62e7b`):
 - Neue Config-Tests.
 - WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
 
+## Themes pro Spiel (13.12.2026)
+
+Hauptmenü und F2-Menü lassen sich jetzt pro Spiel gestalten (Commit `2a3afb3`). Das Aussehen steht in `theme.ini`-Dateien. Gelesen werden zwei, Werte der späteren gewinnen:
+
+1. `theme\theme.ini` neben dem Programm: das Theme, das der Port mitbringt;
+2. `theme\theme.ini` im Konfigordner des Spiels: eigene Änderungen des Spielers.
+
+| Abschnitt | Inhalt |
+|---|---|
+| `[theme]` | Grund-Theme (eines der Konsolen-Themes von recomp-ui), Hintergrundbild hinter dem Hauptmenü und seine Abdunkelung, Logo links neben dem Menü (wo das Fenster Platz lässt), Deckkraft der Panels |
+| `[colors]` | die 16 Farben von recomp-ui, z. B. `accent = #F05A28` |
+
+- **Theme-Auswahl:** Unter Graphics → **Menu theme** wechselt man sofort zwischen dem Theme des Spiels („Game“) und den Konsolen-Themes (PS2, PS1, PSP, Xbox, GameCube, Dreamcast, Saturn, N64). Die Wahl wird gespeichert.
+- **Bilder:** Bilder müssen PNG sein, höchstens 32 MB und 8192 Pixel pro Seite. Sie werden mit stb_image geladen (gemeinfrei/MIT, auf einen Commit gepinnt). Fehlende oder kaputte Bilder werden übersprungen und im Log genannt.
+
+**Driver-Theme** (im Driver-Repo unter `theme/`):
+- Farben: Dunkelgrau mit Orange-Rot als Akzent und Bernstein für Überschriften und Fokus.
+- Hintergrund: eine nächtliche Skyline. Sie ist per Skript aus Zufallszahlen erzeugt (`scripts/theme-hintergrund.py`) und enthält keine Spieldaten.
+- Ein Logo liegt nicht bei, weil das Spiel-Logo Spieldaten wäre. Wer eines möchte, legt es mit einer eigenen `theme.ini` im Konfigordner fest.
+- Das Startskript kopiert das Theme bei jedem Start neben das Programm.
+
+**Absicherung:**
+- Screenshots: Hauptmenü mit Hintergrund, Logo und Farben; Umschalten der Themes, auch zurück auf „Game“; eine Spielerdatei, die nur den Akzent ändert; das F2-Menü im Spiel.
+- Unbrauchbare Bilder (kein PNG, Datei fehlt) werden übersprungen, das Menü läuft weiter.
+- Tests für das Lesen und Zusammenführen der Dateien und für die Theme-Wahl in der Config.
+- WWR ohne Theme-Dateien sieht aus wie vorher. WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
