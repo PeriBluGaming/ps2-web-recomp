@@ -168,6 +168,28 @@ Im Fenster lief 2× danach 10 Minuten mit 49,97 fps. Zwei Ruckler von 250 und 27
 
 Absicherung: WWR bleibt bit-identisch (55 Bilder, 54 087 275 172 Zyklen), ctest unter Windows unverändert 8/10.
 
+## Hauptmenü (13.12.2026)
+
+Driver hat jetzt das Hauptmenü aus M3. Es wird nur für Driver eingeschaltet, neu entwickelt wurde nichts.
+- **Build:** `build/native-driverpl-ui` mit `PS2_UI=ON`.
+- **Titel:** Das Manifest trägt „Driver: Parallel Lines“; geprüft wird das ISO gegen die SHA-256 des Startprogramms SLES_540.27 (PAL).
+- **Ablage:** Konfiguration und Memory Card liegen unter `%APPDATA%\ps2-recomp\SLES-54027\`.
+
+Zwei kleine Framework-Ergänzungen, Commit `9b7dd3f`:
+- `ps2run --menu --widescreen`: Das aus dem Menü gestartete Spiel läuft in 16:9 wie mit `--widescreen` auf der Kommandozeile. Bei der Rückkehr ins Menü startet sich das Programm mit demselben Schalter neu.
+- `port.py --ui` baut den Menü-Build neben dem normalen Build. Das Driver-Portskript nutzt das zusammen mit `--title`.
+
+Tests:
+- **Menüstart:** Ein falsches Image wird abgelehnt, das richtige als „SLES-54027 (PAL)“ erkannt.
+- **Rückkehr ins Menü:** drei Zyklen „Play → 20 s Spiel → Rückkehr“ ohne verbleibende Prozesse. Der neu gestartete Prozess trägt `--menu --widescreen`.
+- **Geschwindigkeit:** Aus dem Menü gestartet liefen bei 2× in 260 s Spielzeit 12 980 Frames (49,9 fps), bis in die freie Fahrt.
+- **Gegenprobe Wild Wild Racing:** Menüstart und Rückkehr wie bisher, 55 Bilder bit-identisch mit unveränderten Zyklen, ctest 8/10 wie bisher.
+
+Grenzen:
+- Settings und Mods bleiben Platzhalter (M4).
+- Die interne Auflösung kommt weiter aus `PS2_SCALE`; das Startskript setzt 2×.
+- Der Diagnosebuild bleibt ohne Menü (`Driver-starten.bat <Ordner> diag`).
+
 ## Offene Punkte
 
 - Punkte im Licht von Laternen und Scheinwerfern bei Nacht (siehe oben). Weder Ursache noch Behebung sind geklärt.
