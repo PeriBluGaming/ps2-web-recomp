@@ -360,16 +360,20 @@ Attr attr_of(const Setup &s, const Vertex &v) {
     return a;
 }
 
+// Colour and fog step from the first vertex like the GS's fixed-point
+// gradients, so a channel that is the same at all vertices stays exact:
+// a weighted sum can give 7.9999 for 8, which a 16-bit target then cuts
+// to the step below (Driver's light masks add and remove 8 per face).
 Attr lerp3(const Attr &a, const Attr &b, const Attr &c, float wa, float wb, float wc) {
     Attr r;
-    r.r = a.r * wa + b.r * wb + c.r * wc;
-    r.g = a.g * wa + b.g * wb + c.g * wc;
-    r.b = a.b * wa + b.b * wb + c.b * wc;
-    r.a = a.a * wa + b.a * wb + c.a * wc;
+    r.r = a.r + (b.r - a.r) * wb + (c.r - a.r) * wc;
+    r.g = a.g + (b.g - a.g) * wb + (c.g - a.g) * wc;
+    r.b = a.b + (b.b - a.b) * wb + (c.b - a.b) * wc;
+    r.a = a.a + (b.a - a.a) * wb + (c.a - a.a) * wc;
     r.s = a.s * wa + b.s * wb + c.s * wc;
     r.t = a.t * wa + b.t * wb + c.t * wc;
     r.q = a.q * wa + b.q * wb + c.q * wc;
-    r.f = a.f * wa + b.f * wb + c.f * wc;
+    r.f = a.f + (b.f - a.f) * wb + (c.f - a.f) * wc;
     r.z = a.z * wa + b.z * wb + c.z * wc;
     return r;
 }

@@ -1054,9 +1054,16 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 return;
             }
             let w2 = 1.0 - w0 - w1;
-            let c = vertex_attr(p, 0u) * w0 + vertex_attr(p, 1u) * w1 + vertex_attr(p, 2u) * w2;
-            let t = vertex_tex(p, 0u) * w0 + vertex_tex(p, 1u) * w1 + vertex_tex(p, 2u) * w2;
-            at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, z_at(p, fat(p + 25u) * w1 + fat(p + 26u) * w2));
+            // Colour and fog step from vertex 0 like the GS's gradients, so
+            // a channel that is equal at all vertices stays exact.
+            let c0 = vertex_attr(p, 0u);
+            let c = c0 + (vertex_attr(p, 1u) - c0) * w1 + (vertex_attr(p, 2u) - c0) * w2;
+            let t0 = vertex_tex(p, 0u);
+            let t1 = vertex_tex(p, 1u);
+            let t2 = vertex_tex(p, 2u);
+            let t = t0 * w0 + t1 * w1 + t2 * w2;
+            let f = t0.w + (t1.w - t0.w) * w1 + (t2.w - t0.w) * w2;
+            at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, f, z_at(p, fat(p + 25u) * w1 + fat(p + 26u) * w2));
         }
         case 1u {
             let x0 = fat(p + 4u);
@@ -1139,9 +1146,12 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             if (steps != 0) {
                 t = f32(hit) / f32(steps);
             }
-            let c = vertex_attr(p, 0u) * (1.0 - t) + vertex_attr(p, 1u) * t;
-            let tex = vertex_tex(p, 0u) * (1.0 - t) + vertex_tex(p, 1u) * t;
-            at = Attr(c.x, c.y, c.z, c.w, tex.x, tex.y, tex.z, tex.w, z_at(p, fat(p + 25u) * t));
+            let c0 = vertex_attr(p, 0u);
+            let c = c0 + (vertex_attr(p, 1u) - c0) * t;
+            let ta = vertex_tex(p, 0u);
+            let tb = vertex_tex(p, 1u);
+            let tex = ta * (1.0 - t) + tb * t;
+            at = Attr(c.x, c.y, c.z, c.w, tex.x, tex.y, tex.z, ta.w + (tb.w - ta.w) * t, z_at(p, fat(p + 25u) * t));
         }
         default {
             if (x != i32(data[p + 4u]) || y != i32(data[p + 5u])) {
