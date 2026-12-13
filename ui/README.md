@@ -135,6 +135,27 @@ default Cross key reads "Y" on a German keyboard. The defaults are the keys the 
 (see the main README). A game started from the command line has the same rows in its in-game menu;
 there the changes last for that run only.
 
+## Look
+
+The menus keep recomp-ui's menu model (sections, pages, rows, keyboard and controller navigation,
+confirmations, status line, notices) but are drawn by `src/recomp_view.cpp` instead of
+recomp-ui's own ImGui renderer, in a plainer style:
+
+- one panel with the game's name and a quiet subtitle (game id, "Paused") at the top;
+- the sections as a plain list on the left, the open one marked with a soft fill and an accent bar;
+- the page's rows as flat lines with fine dividers: switches for on/off, `‹ value ›` for choices,
+  a level bar with the percent for numbers, `›` for actions and folders, the binding for a key row;
+- the selected row's description in a help line under the list, the keys (`Enter`, `Esc`, `↑↓`)
+  as small caps in the footer, and in the in-game menu a **Resume** button there;
+- notices as a card at the top of the window.
+
+The typeface is [Inter](https://github.com/rsms/inter) (SIL Open Font License 1.1), regular and
+semibold, built into the program (`cmake/embed_fonts.cmake`, from `../third_party/inter/`). Panel,
+fonts and spacing grow with the window in quarter steps from 720 pixels of height (`view_scale`);
+the fonts are built again when the step changes. A window narrower than the two columns need shows
+the sections and the open page one after the other. Mouse: a click on a section opens it, a click on
+a row does what Enter does, the arrows of a choice or number step it.
+
 ## Themes
 
 Both menus are drawn in one of recomp-ui's console themes (`ps2`, `psx`, `psp`, `xbox`,
@@ -214,6 +235,9 @@ fades out over 5 ms and back in after the pause, once enough is queued again.
 | `include/ps2ui/ps2ui.hpp` | what the host calls: `init`, `shutdown`, `handle_event`, `captures_keyboard`, `captures_pads`, the main menu's state and actions |
 | `src/ps2ui.cpp` | ImGui context, SDL2 and WebGPU backends, main menu, in-game menu, path field, notices, the overlay drawn in the present pass |
 | `src/recomp_adapter.cpp` | the only file that calls recomp-ui; one menu instance each for the main menu and the in-game menu |
+| `src/recomp_view.cpp` | draws recomp-ui's menu model (see [Look](#look)); reads the model through recomp-ui's internal header |
+| `cmake/embed_fonts.cmake` | turns the Inter font files into byte arrays at configure time |
+| `../third_party/inter/` | Inter v4.1, regular and semibold (SIL OFL 1.1), see its `VENDORED.md` |
 | `src/file_dialog.cpp` | the native file dialog (Native File Dialog Extended) |
 | `../host/app/` | the main menu's program side: manifest, storage folders, configuration, disc image choice, restart |
 | `../third_party/nfd/` | Native File Dialog Extended as a git submodule, pinned to `v1.4.1` (zlib licence) |

@@ -344,6 +344,32 @@ Hauptmenü und F2-Menü lassen sich jetzt pro Spiel gestalten (Commit `2a3afb3`)
 - Tests für das Lesen und Zusammenführen der Dateien und für die Theme-Wahl in der Config.
 - WWR ohne Theme-Dateien sieht aus wie vorher. WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
 
+## Schlichteres Menü-Design (13.12.2026)
+
+Menüliste und Schrift sind moderner und ruhiger. Das Menümodell von recomp-ui (Abschnitte, Seiten, Navigation, Bestätigungen, Hinweise) bleibt unverändert. Gezeichnet wird es jetzt aber von einem eigenen Renderer (`ui/src/recomp_view.cpp`) statt von recomp-ui's ImGui-Renderer. Die vendorte Kopie von recomp-ui ist nicht verändert.
+
+**Aussehen:**
+
+| Bereich | Darstellung |
+|---|---|
+| Panel | ein Panel mit Spieltitel und dezentem Untertitel (Spiel-ID bzw. „Paused“) |
+| Abschnitte | schlichte Textliste links; der gewählte mit weicher Fläche und Akzentstrich |
+| Zeilen | flache Zeilen mit feinen Trennlinien |
+| Werte | Schalter statt „On/Off“, „‹ Wert ›“ für Auswahllisten, Füllbalken mit Prozent für Zahlen, „›“ statt „OPEN“ |
+| Tastenbelegung | Steuerung links, belegte Taste rechts (statt „Cross: Y“) |
+| Hilfe | Beschreibung nur für die gewählte Zeile, in einer Hilfezeile unter der Liste |
+| Fußzeile | Tasten als kleine Tastenkappen; im F2-Menü ein „Resume“-Knopf |
+| Hinweise | als Karte am oberen Rand |
+
+- **Schrift:** Inter (SIL Open Font License 1.1), Regular und SemiBold. Die Schrift ist ins Programm eingebettet; es liegen keine Schriftdateien neben der exe. Herkunft und Prüfsummen stehen in `third_party/inter/VENDORED.md`. Inter steht auch unter About → Licenses.
+- **Skalierung:** Panel, Schrift und Abstände wachsen ab 720 Pixel Fensterhöhe in Viertelschritten mit.
+- **Schmale Fenster:** Abschnitte und Seite erscheinen nacheinander statt nebeneinander.
+- **Themes:** Farben, Hintergrund und Logo der Themes wirken wie bisher.
+
+**Absicherung:**
+- Screenshots aller Seiten des Hauptmenüs, Controls → Keyboard, Belegen einer Taste mit Hinweis, F2-Menü im Spiel, Umschalten der Konsolen-Themes, WWR ohne Theme, schmales Fenster.
+- WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.

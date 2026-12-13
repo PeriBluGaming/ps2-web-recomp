@@ -1,6 +1,7 @@
 #include "ps2ui/ps2ui.hpp"
 
 #include "recomp_adapter.hpp"
+#include "recomp_view.hpp"
 #include "theme_file.hpp"
 
 #include "ps2/files.hpp"
@@ -23,6 +24,11 @@
 #include <vector>
 
 namespace ps2ui {
+namespace fonts {
+// Inter, built into the program (ui/cmake/embed_fonts.cmake)
+extern const unsigned char regular[], semibold[];
+extern const std::size_t regular_size, semibold_size;
+}
 namespace {
 
 constexpr const char *kStart = "main.start";
@@ -61,6 +67,7 @@ struct State {
     bool debug = false;
     bool load = false;   // a window with many widgets, as a heavier load
     SDL_Window *window = nullptr;
+    float font_scale = 0.0f;  // the scale the fonts were built for; 0: not yet
     ps2::GpuHandles gpu;
     // what the overlay costs on the presenting thread
     std::uint64_t overlay_ticks = 0, overlay_frames = 0, overlay_log_at = 0;
@@ -363,21 +370,48 @@ void draw_background() {
     ImGui::GetBackgroundDrawList()->AddImage(texture_id(g.background), p0, ImVec2(p0.x + w, p0.y + h));
 }
 
-// The logo beside the main menu, in the room left of its panel (the panel's size as recomp-ui
-// makes it); without room there is none.
+// The logo beside the main menu, in the room left of its panel; without room there is none.
 void draw_logo() {
     if (!g.logo.view) return;
     const ImVec2 d = ImGui::GetIO().DisplaySize;
-    const float s = std::clamp(std::min(d.x, d.y) / 720.0f, 1.0f, 3.0f);
+    const float s = recomp::view_scale(d.x, d.y);
     const float margin = 24.0f * s;
-    const float panel = std::min(d.x - margin * 2.0f, 780.0f * s);
-    const float side = (d.x - panel) * 0.5f;
+    const float side = recomp::view_panel(d.x, d.y).x;
     if (side < 120.0f * s) return;
     const float box_w = side - margin * 1.5f, box_h = d.y * 0.4f;
     const float scale = std::min(box_w / static_cast<float>(g.logo.width), box_h / static_cast<float>(g.logo.height));
     const float w = static_cast<float>(g.logo.width) * scale, h = static_cast<float>(g.logo.height) * scale;
     const ImVec2 p0((side - w) * 0.5f, margin + 8.0f * s);
     ImGui::GetBackgroundDrawList()->AddImage(texture_id(g.logo), p0, ImVec2(p0.x + w, p0.y + h));
+}
+
+// The menus' fonts at the menu's scale. ImGui 1.91 bakes sizes into its atlas, so a new scale
+// builds the atlas again and the WebGPU backend uploads it with the next frame.
+void load_fonts(float s) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.Fonts->Clear();
+    static const ImWchar ranges[] = {0x0020, 0x00FF, 0x0100, 0x017F, 0x2000, 0x206F, 0x2190, 0x21FF, 0};
+    ImFontConfig config;
+    config.FontDataOwnedByAtlas = false;  // the bytes are the program's own
+    config.OversampleH = 2;
+    config.OversampleV = 1;
+    const auto add = [&](const unsigned char *data, std::size_t size, float px) {
+        return io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(data), static_cast<int>(size), px, &config, ranges);
+    };
+    recomp::ViewFonts f;
+    f.body = add(fonts::regular, fonts::regular_size, 17.0f * s);  // first: ImGui's default font
+    f.strong = add(fonts::semibold, fonts::semibold_size, 17.0f * s);
+    f.title = add(fonts::semibold, fonts::semibold_size, 22.0f * s);
+    f.small = add(fonts::regular, fonts::regular_size, 14.0f * s);
+    if (!f.body || !f.strong || !f.title || !f.small) {
+        std::fprintf(stderr, "[ui] menu font not usable, ImGui's own font instead\n");
+        io.Fonts->Clear();
+        io.Fonts->AddFontDefault();
+        f = {};
+    }
+    recomp::set_view_fonts(f);
+    ImGui_ImplWGPU_InvalidateDeviceObjects();
+    g.font_scale = s;
 }
 
 // ---- the settings, the same rows in both menus
@@ -508,13 +542,24 @@ int input_row(const char *key, const char *prefix, int rows) {
     return row >= 0 && row < rows ? row : -1;
 }
 
+// the rows' labels: the controls' names (their keys are the rows' values, controls_value)
 void refresh_input_text() {
-    for (int i = 0; i < key_rows(); ++i)
-        std::snprintf(g.key_labels[i], sizeof g.key_labels[i], "%s: %s", g.input.key_labels[i].c_str(),
-                      g.input.key_text ? g.input.key_text(i).c_str() : "");
-    for (int i = 0; i < pad_rows(); ++i)
-        std::snprintf(g.pad_labels[i], sizeof g.pad_labels[i], "%s: %s", g.input.pad_labels[i].c_str(),
-                      g.input.pad_text ? g.input.pad_text(i).c_str() : "");
+    for (int i = 0; i < key_rows(); ++i) std::snprintf(g.key_labels[i], sizeof g.key_labels[i], "%s", g.input.key_labels[i].c_str());
+    for (int i = 0; i < pad_rows(); ++i) std::snprintf(g.pad_labels[i], sizeof g.pad_labels[i], "%s", g.input.pad_labels[i].c_str());
+}
+
+// What a Controls row is bound to: "Y", "Left Shift", "A"; false: not a Controls row.
+bool controls_value(const char *key, char *out, std::size_t size) {
+    int row = input_row(key, kKeyRow, key_rows());
+    if (row >= 0) {
+        std::snprintf(out, size, "%s", g.input.key_text ? g.input.key_text(row).c_str() : "");
+        return true;
+    }
+    if ((row = input_row(key, kPadRow, pad_rows())) >= 0) {
+        std::snprintf(out, size, "%s", g.input.pad_text ? g.input.pad_text(row).c_str() : "");
+        return true;
+    }
+    return false;
 }
 
 void controls_rows(std::vector<recomp::Row> &rows) {
@@ -665,6 +710,12 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
     }
     const bool menu = recomp::is_open(g.game_menu) || (g.main_visible && recomp::is_open(g.main_menu));
     if (!g.panel && !menu && !g.path_open && !toast_visible()) return;
+    int window_w = 0, window_h = 0;
+    SDL_GetWindowSize(g.window, &window_w, &window_h);
+    if (window_w > 0 && window_h > 0) {
+        const float s = recomp::view_scale(static_cast<float>(window_w), static_cast<float>(window_h));
+        if (s != g.font_scale) load_fonts(s);
+    }
     ImGui_ImplWGPU_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGuiIO &io = ImGui::GetIO();
@@ -759,6 +810,7 @@ bool main_enabled(void *, const char *key) {
 }
 
 bool main_value(void *, const char *key, char *out, std::size_t size) {
+    if (controls_value(key, out, size)) return true;
     const char *v = nullptr;
     if (!std::strcmp(key, kDisc)) v = g.main.disc_name.c_str();
     else if (!std::strcmp(key, kMods)) v = "Later milestone";
@@ -823,7 +875,7 @@ void refresh_main_text() {
 void create_main_menu() {
     refresh_main_text();
     static const char *const licenses_desc = "Dear ImGui (MIT), recomp-ui (MIT), SDL2 (zlib), wgpu-native (MIT / Apache-2.0), nlohmann/json (MIT), "
-                                             "Native File Dialog Extended (zlib), stb_image (public domain / MIT). No game data is part of this program.";
+                                             "Native File Dialog Extended (zlib), stb_image (public domain / MIT), Inter (SIL OFL 1.1). No game data is part of this program.";
     static const char *const play_path_desc = "Type or paste the path of the disc image.";
     static const char *const mods_desc = "Placeholder. Mod support arrives in a later milestone.";
     static const char *const quit_desc = "Close the program. Press twice.";
@@ -882,6 +934,8 @@ bool game_action(void *, const char *key) {
     return false;
 }
 
+bool game_value(void *, const char *key, char *out, std::size_t size) { return controls_value(key, out, size); }
+
 // the open in-game menu holds the game: it pauses the emulation and Resume (or closing it) goes on
 void game_visibility(void *, bool open) {
     if (open) ps2::request_pause(ps2::pause_menu);
@@ -896,6 +950,7 @@ void create_game_menu() {
                      "Only after a failed save: go back to the main menu without the latest memory card changes.", recomp::RowKind::action});
     recomp::Hooks hooks;
     hooks.enabled = game_enabled;
+    hooks.value = game_value;
     hooks.action = game_action;
     hooks.visibility = game_visibility;
     hooks.get_int = settings_get;
@@ -976,7 +1031,9 @@ void shutdown() {
     release(g.background);
     release(g.logo);
     ImGui_ImplSDL2_Shutdown();
+    recomp::set_view_fonts({});
     ImGui::DestroyContext();
+    g.font_scale = 0.0f;
     g.active = false;
     report("after UI shutdown");
 }

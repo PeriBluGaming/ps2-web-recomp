@@ -1,4 +1,5 @@
 #include "recomp_adapter.hpp"
+#include "recomp_view.hpp"
 
 #include "recomp_runtime_ui.h"
 #include "common/launcher_theme_overrides.h"
@@ -212,7 +213,7 @@ bool input(Menu *m, Input in, bool pressed, bool repeat) {
 }
 
 void draw(Menu *m) {
-    if (m) recomp_runtime_ui_render_imgui(m->ui);
+    if (m) draw_view(m->ui, m->game);
 }
 
 void set_status(Menu *m, const char *text) {

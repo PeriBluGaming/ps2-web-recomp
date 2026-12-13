@@ -38,8 +38,16 @@ target_compile_definitions(ps2ui_vendor PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
 set_target_properties(ps2ui_vendor PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON CXX_STANDARD 17)
 target_link_libraries(ps2ui_vendor PUBLIC SDL2::SDL2)
 
-add_library(ps2ui STATIC src/ps2ui.cpp src/recomp_adapter.cpp src/file_dialog.cpp src/theme_file.cpp)
-target_include_directories(ps2ui PUBLIC include PRIVATE "${PS2_WGPU_DIR}/include")
+# the menus' font, Inter (SIL OFL 1.1), built into the program
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_fonts.cmake")
+set(PS2UI_FONTS_OUT "${CMAKE_CURRENT_BINARY_DIR}/inter_fonts.cpp")
+ps2ui_embed_fonts("${PS2UI_FONTS_OUT}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_fonts.cmake")
+
+add_library(ps2ui STATIC src/ps2ui.cpp src/recomp_adapter.cpp src/recomp_view.cpp src/file_dialog.cpp src/theme_file.cpp
+    "${PS2UI_FONTS_OUT}")
+# recomp_view.cpp draws recomp-ui's menu model itself, through the model's internal header
+target_include_directories(ps2ui PUBLIC include PRIVATE "${PS2_WGPU_DIR}/include" "${PS2UI_RECOMP_UI}/common")
 target_compile_options(ps2ui PRIVATE -Wall -Wextra)
 target_link_libraries(ps2ui PUBLIC ps2runtime SDL2::SDL2 PRIVATE ps2ui_vendor)
 if(PS2_TEST_HOOKS)
