@@ -27,6 +27,10 @@ struct WindowState {
 };
 WindowState window_state();
 void set_window_title(const std::string &title);
+// As F11 does.
+void set_fullscreen(bool fullscreen);
+// The game's sound level, 0 (silent) to 1 (as the game mixes it); takes effect at once.
+void set_audio_volume(float volume);
 
 // Called when the game has ended (emulation stopped, memory card written, UI shut down):
 // before_quit while the window still exists, after_quit once SDL is gone. to_menu: the player

@@ -7,7 +7,10 @@
 //     "game_id": "<the build's game id>",
 //     "disc": { "path": "<disc image the player chose>" },
 //     "memcards": { "slot1": "slot1.ps2" },
-//     "window": { "width": 1280, "height": 720, "fullscreen": false }
+//     "window": { "width": 1280, "height": 720, "fullscreen": false },
+//     "graphics": { "render_scale": 2, "widescreen": true },
+//     "audio": { "volume": 100, "mute": false },
+//     "menu": { "dim": 60, "opacity": 100 }
 //   }
 //
 // Memory card paths are relative to the game's memory card folder unless absolute. Keys this
@@ -24,12 +27,18 @@
 namespace app {
 
 constexpr int kConfigFormat = 1;
+constexpr int kMaxRenderScale = 3;
 
 struct Config {
     std::string disc_path;
     std::string memcard_slot1 = "slot1.ps2";
     int window_width = 0, window_height = 0;  // 0: the program's default
     bool fullscreen = false;
+    int render_scale = 1;   // internal resolution of the GPU renderer, 1 to kMaxRenderScale
+    bool widescreen = false;
+    int volume = 100;       // percent
+    bool mute = false;
+    int menu_dim = 60, menu_opacity = 100;  // the in-game menu's backdrop, percent
     nlohmann::json document = nlohmann::json::object();  // everything read, unknown keys included
 };
 

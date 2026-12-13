@@ -383,11 +383,15 @@ AudioRing g_ring;
 // only with the build option PS2_TEST_HOOKS)
 std::FILE *g_audio_record = nullptr;
 
+// The player's volume (0 to 1), applied on top of the pause fade.
+std::atomic<float> g_volume{1.0f};
+
 void audio_callback(void *, Uint8 *stream, int len) {
     std::int16_t *out = reinterpret_cast<std::int16_t *>(stream);
     const std::size_t frames = static_cast<std::size_t>(len) / 4;
     AudioRing &r = g_ring;
     std::size_t underrun = 0, sounded = 0;
+    const float volume = g_volume.load(std::memory_order_relaxed);
     if (ps2::diag::enabled()) {
         static std::uint64_t last = 0;
         if (!last) ps2::diag::register_thread("audio");
@@ -413,7 +417,8 @@ void audio_callback(void *, Uint8 *stream, int len) {
             continue;
         }
         ++sounded;
-        for (int c = 0; c < 2; ++c) out[i * 2 + c] = static_cast<std::int16_t>(static_cast<float>(r.samples[r.read * 2 + c]) * r.gain);
+        const float gain = volume == 1.0f ? r.gain : r.gain * volume;
+        for (int c = 0; c < 2; ++c) out[i * 2 + c] = static_cast<std::int16_t>(static_cast<float>(r.samples[r.read * 2 + c]) * gain);
         r.read = (r.read + 1) % AudioRing::kFrames;
         --r.size;
     }
@@ -768,7 +773,28 @@ bool start_window() {
         ps2ui::Options ui_options;
         ui_options.debug_panel = std::getenv("PS2_UI_DEBUG") != nullptr;
         ui_options.start_visible = std::getenv("PS2_UI_SHOW") != nullptr;
-        ps2ui::init(g_window, ui_options);
+        if (ps2ui::init(g_window, ui_options)) {
+            // a start from the command line keeps nothing: volume and fullscreen work for this run, the
+            // rest came from the command line (the main menu replaces this with the saved settings)
+            static ps2ui::Settings run;
+            const char *scale = std::getenv("PS2_SCALE");
+            run.render_scale = std::clamp(scale && *scale ? std::atoi(scale) : static_cast<int>(ps2::g_options.render_scale), 1, 3);
+            run.widescreen = ps2::g_options.widescreen;
+            ps2ui::SettingsHost host;
+            host.get = [] {
+                run.fullscreen = window_state().fullscreen;
+                return run;
+            };
+            host.set = [](const ps2ui::Settings &s) {
+                set_fullscreen(s.fullscreen);
+                const float v = static_cast<float>(s.volume) / 100.0f;
+                set_audio_volume(s.mute ? 0.0f : v * v);
+                run = s;
+            };
+            host.running_scale = run.render_scale;
+            host.scale_lock = host.widescreen_lock = "Set on the command line for this run.";
+            ps2ui::set_settings_host(std::move(host));
+        }
     }
 #endif
     return true;
@@ -795,6 +821,17 @@ WindowState window_state() {
     s.width = g_windowed_w;
     s.height = g_windowed_h;
     return s;
+}
+
+void set_fullscreen(bool fullscreen) {
+    if (!g_window || fullscreen == ((SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0)) return;
+    SDL_SetWindowFullscreen(g_window, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    SDL_ShowCursor(fullscreen ? SDL_DISABLE : SDL_ENABLE);
+    std::fprintf(stderr, "[window] fullscreen %s\n", fullscreen ? "on" : "off");
+}
+
+void set_audio_volume(float volume) {
+    g_volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 void set_window_title(const std::string &title) {

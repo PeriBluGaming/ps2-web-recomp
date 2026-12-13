@@ -99,6 +99,26 @@ int main() {
           "unknown keys are kept");
     check(kept.find("c.iso") != std::string::npos, "the changed value is written");
 
+    // the settings of the menus: graphics, audio and the in-game menu's backdrop
+    r = app::load_config(file, id, c);
+    check(c.render_scale == 1 && !c.widescreen && c.volume == 100 && !c.mute && c.menu_dim == 60 && c.menu_opacity == 100, "settings default when absent");
+    c.render_scale = 2;
+    c.widescreen = true;
+    c.volume = 35;
+    c.mute = true;
+    c.menu_dim = 80;
+    c.menu_opacity = 90;
+    check(app::save_config(file, id, c, error), "settings are saved");
+    r = app::load_config(file, id, again);
+    check(r.defaulted.empty() && again.render_scale == 2 && again.widescreen && again.volume == 35 && again.mute && again.menu_dim == 80 && again.menu_opacity == 90,
+          "and load again");
+    check(read_text(file).find("\"upscale\": 3") != std::string::npos, "next to the unknown keys of their group");
+    write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "graphics": {"render_scale": 4, "widescreen": 1},
+                         "audio": {"volume": -5, "mute": "no"}, "menu": {"dim": 101, "opacity": 2.5}})");
+    r = app::load_config(file, id, c);
+    check(r.defaulted.size() == 6 && c.render_scale == 1 && !c.widescreen && c.volume == 100 && !c.mute && c.menu_dim == 60 && c.menu_opacity == 100,
+          "unusable settings fall back one by one");
+
     // unusable values fall back to their defaults, one by one
     write_text(file, R"({"format_version": 1, "game_id": "SLUS-12345", "disc": {"path": 42},
                          "memcards": {"slot1": ""}, "window": {"width": 99999, "height": "big", "fullscreen": "yes"}})");

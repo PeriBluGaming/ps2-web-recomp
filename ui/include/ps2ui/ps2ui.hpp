@@ -11,6 +11,7 @@
 // in-game menu (F2) while it runs. Neither acts on its own: what a choice means is the host's
 // business, which collects them with take_action().
 
+#include <functional>
 #include <string>
 
 union SDL_Event;
@@ -43,6 +44,26 @@ struct MainMenuState {
     bool native_dialog = false;
 };
 
+// The settings both menus show (Graphics, Audio) and the in-game menu's backdrop. The host keeps,
+// applies and saves them; the menus only read and change them through SettingsHost.
+struct Settings {
+    int render_scale = 1;     // internal resolution, 1 to 3; the renderer takes it when graphics start
+    bool widescreen = false;  // the game takes it when it starts
+    bool fullscreen = false;
+    int volume = 100;         // percent
+    bool mute = false;
+    int menu_dim = 60, menu_opacity = 100;  // percent
+};
+
+struct SettingsHost {
+    std::function<Settings()> get;                // the current values (also when F11 changed one)
+    std::function<void(const Settings &)> set;    // one value changed: apply what can be, save
+    int running_scale = 1;                        // the renderer's resolution in this run
+    // not empty: the value was set elsewhere for this run (command line, environment); the row
+    // shows this text and cannot be changed
+    std::string scale_lock, widescreen_lock;
+};
+
 enum class Action {
     none,
     play,                   // main menu: start the game
@@ -67,6 +88,8 @@ bool captures_keyboard();
 bool captures_pads();
 
 void set_app_info(const AppInfo &info);
+// Without a host the settings rows are shown but cannot be used.
+void set_settings_host(SettingsHost host);
 void show_main_menu();
 void hide_main_menu();
 bool main_menu_visible();

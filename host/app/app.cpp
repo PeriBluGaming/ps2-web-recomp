@@ -14,6 +14,7 @@
 
 #include <SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -39,6 +40,9 @@ struct App {
     std::string disc_path;  // the selection the menu shows
     dc::Report report;
     std::vector<std::string> notices;  // things the player should know (configuration, storage)
+    MenuArgs args;
+    int running_scale = 1;  // the renderer's resolution in this run
+    bool scale_locked = false;
 };
 
 std::string file_name(const std::string &path) {
@@ -94,6 +98,50 @@ bool save(App &a) {
     return true;
 }
 
+// ---- settings
+
+ps2ui::Settings current_settings(const App &a) {
+    ps2ui::Settings s;
+    s.render_scale = a.config.render_scale;
+    s.widescreen = a.args.widescreen || a.config.widescreen;
+    s.fullscreen = window_state().fullscreen;
+    s.volume = a.config.volume;
+    s.mute = a.config.mute;
+    s.menu_dim = a.config.menu_dim;
+    s.menu_opacity = a.config.menu_opacity;
+    return s;
+}
+
+// The slider's percent on a squared curve: the steps sound more even than on a straight line.
+void apply_volume(const Config &c) {
+    const float v = static_cast<float>(c.volume) / 100.0f;
+    set_audio_volume(c.mute ? 0.0f : v * v);
+}
+
+void change_settings(App &a, const ps2ui::Settings &s) {
+    if (s.fullscreen != window_state().fullscreen) set_fullscreen(s.fullscreen);
+    if (!a.scale_locked) a.config.render_scale = std::clamp(s.render_scale, 1, kMaxRenderScale);
+    if (!a.args.widescreen) {
+        a.config.widescreen = s.widescreen;
+        // before the game starts it takes the value at once; a running game keeps the one it started with
+        if (ps2ui::main_menu_visible()) ps2::g_options.widescreen = s.widescreen;
+    }
+    a.config.volume = s.volume;
+    a.config.mute = s.mute;
+    a.config.menu_dim = s.menu_dim;
+    a.config.menu_opacity = s.menu_opacity;
+    apply_volume(a.config);
+    save(a);
+}
+
+// Command-line options the program passes on when it starts itself again.
+std::vector<std::string> restart_args(const App &a, bool play) {
+    std::vector<std::string> args{"--menu"};
+    if (a.args.widescreen) args.push_back("--widescreen");
+    if (play) args.push_back("--play");
+    return args;
+}
+
 // A disc image the player chose (dialog, typed path, dropped file). A good one becomes the selection
 // and is saved; a bad one is explained, and a good earlier selection stays.
 void choose(App &a, const std::string &path) {
@@ -146,7 +194,8 @@ void message_box(const std::string &title, const std::string &text) {
 // the window host returns to the main menu after <game ms>, <cycles> times; then it quits.
 // PS2_MENU_TEST_DONE counts the cycles across the restarts. PS2_MENU_TEST_CHOOSE=<path> chooses a
 // disc image at the start the way the file dialog, drag and drop or the path field do. When Play is
-// refused, the test quits instead of trying again.
+// refused, the test quits instead of trying again. PS2_MENU_TEST_SET="<name>=<value> ..." changes
+// settings at the start the way the menu rows do (render_scale, widescreen, fullscreen, volume, mute).
 struct MenuTest {
     int menu_ms = 0, game_ms = 0, cycles = 0, done = 0;
     std::string choose;
@@ -168,7 +217,7 @@ struct MenuTest {
 
 }
 
-int run_main_menu() {
+int run_main_menu(const MenuArgs &args) {
     App a;
     a.manifest = load_manifest();
     a.storage = find_storage(a.manifest.game_id);
@@ -179,7 +228,21 @@ int run_main_menu() {
         a.config_load = load_config(a.storage.config_file, a.manifest.game_id, a.config);
         if (!a.config_load.notice.empty()) a.notices.push_back(a.config_load.notice);
     }
+    // what graphics and the game read when they start
+    a.args = args;
+    ps2::g_options.widescreen = args.widescreen || a.config.widescreen;
+    std::string scale_lock, widescreen_lock;
+    if (const char *env = std::getenv("PS2_SCALE"); env && *env) {
+        a.scale_locked = true;
+        a.running_scale = std::clamp(std::atoi(env), 1, kMaxRenderScale);
+        scale_lock = "Set to " + std::to_string(a.running_scale) + "x by the variable PS2_SCALE for this run. Without it, the choice here applies.";
+    } else {
+        a.running_scale = a.config.render_scale;
+        ps2::g_options.render_scale = static_cast<std::uint32_t>(a.config.render_scale);
+    }
+    if (args.widescreen) widescreen_lock = "Turned on by --widescreen on the command line for this run.";
     if (!open_window(a.config.fullscreen, a.config.window_width, a.config.window_height)) return 1;
+    apply_volume(a.config);
     if (!start_window() || !ps2ui::active()) {
         message_box(a.manifest.title, "The main menu needs WebGPU (Vulkan, Direct3D 12 or Metal), which is not available here. "
                                       "The game can still be started from the command line.");
@@ -187,6 +250,16 @@ int run_main_menu() {
         return 1;
     }
     set_window_title(a.manifest.title);
+    {
+        ps2ui::SettingsHost host;
+        App *self = &a;
+        host.get = [self] { return current_settings(*self); };
+        host.set = [self](const ps2ui::Settings &s) { change_settings(*self, s); };
+        host.running_scale = a.running_scale;
+        host.scale_lock = scale_lock;
+        host.widescreen_lock = widescreen_lock;
+        ps2ui::set_settings_host(std::move(host));
+    }
 
     ps2ui::AppInfo info;
     info.title = a.manifest.title;
@@ -218,8 +291,29 @@ int run_main_menu() {
     MenuTest test;
     test.parse();
     if (test.on && !test.choose.empty()) choose(a, test.choose);
+    if (const char *list = std::getenv("PS2_MENU_TEST_SET"); test.on && list) {
+        ps2ui::Settings s = current_settings(a);
+        std::istringstream specs(list);
+        std::string spec;
+        while (specs >> spec) {
+            const auto eq = spec.find('=');
+            const std::string name = spec.substr(0, eq);
+            const int value = eq == std::string::npos ? 1 : std::atoi(spec.c_str() + eq + 1);
+            if (name == "render_scale") s.render_scale = value;
+            else if (name == "widescreen") s.widescreen = value != 0;
+            else if (name == "fullscreen") s.fullscreen = value != 0;
+            else if (name == "volume") s.volume = value;
+            else if (name == "mute") s.mute = value != 0;
+            else std::fprintf(stderr, "[app] PS2_MENU_TEST_SET: unknown setting %s\n", name.c_str());
+        }
+        change_settings(a, s);
+        std::fprintf(stderr, "[app] menu test: settings scale %d widescreen %d fullscreen %d volume %d mute %d\n", a.config.render_scale, a.config.widescreen ? 1 : 0,
+                     window_state().fullscreen ? 1 : 0, a.config.volume, a.config.mute ? 1 : 0);
+    }
 #endif
-    bool play = false;
+    // --play: the restart that applied a new resolution goes straight on into the game
+    bool play = args.play && start_problem(a).empty();
+    if (args.play && !play) std::fprintf(stderr, "[app] cannot start at once: %s\n", start_problem(a).c_str());
     while (!play && menu_frame()) {
         if (std::string dropped = take_dropped_file(); !dropped.empty()) choose(a, dropped);
         ps2ui::Action action = ps2ui::take_action();
@@ -258,6 +352,17 @@ int run_main_menu() {
         return 0;
     }
 
+    // a new resolution needs fresh graphics: the program starts again and goes straight into the game
+    if (!a.scale_locked && a.config.render_scale != a.running_scale) {
+        save(a);
+        close_window();
+        std::string error;
+        std::fprintf(stderr, "[app] restarting for the internal resolution %dx\n", a.config.render_scale);
+        if (relaunch(restart_args(a, true), error)) return 0;
+        message_box(a.manifest.title, "The program could not start again with the new resolution: " + error + "\nPlease start it again.");
+        return 1;
+    }
+
     // ---- the game, in the same window and on the same device
     save(a);
     ps2::g_options.disc_path = a.disc_path;
@@ -291,12 +396,10 @@ int run_main_menu() {
     App *self = &a;
     set_game_exit_hooks(
         [self](bool) { save(*self); },
-        [](bool to_menu) {
+        [self](bool to_menu) {
             if (!to_menu) return;
             std::string error;
-            std::vector<std::string> args{"--menu"};
-            if (ps2::g_options.widescreen) args.push_back("--widescreen");
-            if (!relaunch(args, error))
+            if (!relaunch(restart_args(*self, false), error))
                 message_box("Cannot return to the main menu", "The game was closed, but the program could not start again: " + error +
                                                                   "\nYour memory card and settings were saved. Please start the program again.");
         });

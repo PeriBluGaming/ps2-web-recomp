@@ -42,6 +42,8 @@ struct Options {
     bool trace_threads = false;
     bool pal = true;
     bool widescreen = false;
+    // internal resolution of the GPU renderer (1 to 3), read when graphics start; PS2_SCALE wins
+    std::uint32_t render_scale = 1;
     bool rate_forced = false;
     std::uint64_t max_frames = 0;
     std::string misses_path;

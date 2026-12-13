@@ -11,8 +11,13 @@
 
 namespace app {
 
+struct MenuArgs {
+    bool widescreen = false;  // --widescreen: 16:9 for this run, whatever the settings say
+    bool play = false;        // --play: start the game at once (the restart that applies a new resolution)
+};
+
 // register_generated_code() must have run. Returns the exit code; once the game started it does
 // not return (the window host exits the process when the game ends).
-int run_main_menu();
+int run_main_menu(const MenuArgs &args = {});
 
 }

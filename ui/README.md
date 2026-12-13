@@ -5,12 +5,12 @@ It uses Dear ImGui and the renderer-independent in-game menu of
 [recomp-ui](https://github.com/RetroPortingToolKit/recomp-ui), and draws with the renderer's own
 WebGPU device (wgpu-native). It needs no OpenGL and no thread of its own.
 
-Status: **M3.** Started without arguments, `ps2run` opens a main menu before any emulation runs:
-Play (choose and check the disc image, start), Settings and Mods (placeholders for later
-milestones), About and Exit. The game then runs in the same window on the same WebGPU device. The
-in-game menu (F2) pauses the game; "Return to launcher" saves the memory card and the
-configuration and restarts the program into the main menu. The settings in the menu have no
-effect yet.
+Status: **M3 and the first settings.** Started without arguments, `ps2run` opens a main menu
+before any emulation runs: Play (choose and check the disc image, start), Graphics and Audio (see
+[Settings](#settings)), Mods (a placeholder for a later milestone), About and Exit. The game then
+runs in the same window on the same WebGPU device. The in-game menu (F2) pauses the game and has
+the same Graphics and Audio rows; "Return to launcher" saves the memory card and the configuration
+and restarts the program into the main menu.
 
 ## Building
 
@@ -47,7 +47,9 @@ line, the file dialog and drag and drop alike.
 | Key or variable | Effect |
 |---|---|
 | `ps2run` or `ps2run --menu` | the main menu (UI builds); any other arguments start the game from the command line as before |
-| `ps2run --menu --widescreen` | the main menu; the game started from it runs in 16:9 as with `--widescreen` on the command line, also after returning to the main menu |
+| `ps2run --menu --widescreen` | the main menu with 16:9 on for this run, whatever the Widescreen setting says (the row is locked and says why); it stays on after returning to the main menu |
+| `ps2run --menu --play` | the main menu's own restart when a new internal resolution needs fresh graphics: it goes straight into the game with the chosen disc image |
+| `PS2_SCALE=1\|2\|3` | the internal resolution for this run, over the Graphics setting (the row is locked and says why) |
 | F2 | in the game: open or close the in-game menu (arrows, Enter, Esc; D-pad, A, B on a controller); the open menu pauses the game |
 | Esc | in the main menu: back; at the top, Esc twice within 3 seconds quits |
 | F11 | fullscreen on or off, also while a menu is open |
@@ -58,7 +60,7 @@ line, the file dialog and drag and drop alike.
 | `PS2_UI_TRACE=1` | *test:* print the input events the UI sees and what reaches the emulated pads |
 | `PS2_PAUSE_TEST=<run ms>,<pause ms>,<cycles>[,<first after ms>]` | *test:* pause and resume by itself (also without the UI) |
 | `PS2_AUDIO_RECORD=<file>` | *test:* write what goes to the audio device as raw 48 kHz stereo 16-bit |
-| `PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>` | *test:* press Play after `<menu ms>`, return to the main menu after `<game ms>` in the game, `<cycles>` times, then quit; `PS2_MENU_TEST_CHOOSE=<path>` chooses a disc image first. A refused start quits |
+| `PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>` | *test:* press Play after `<menu ms>`, return to the main menu after `<game ms>` in the game, `<cycles>` times, then quit; `PS2_MENU_TEST_CHOOSE=<path>` chooses a disc image first; `PS2_MENU_TEST_SET="render_scale=2 widescreen=1 volume=50 mute=0 fullscreen=0"` changes settings at the start as the menu rows do. A refused start quits |
 
 While the UI takes the keyboard (the menu is open, a text field is active) or the controllers
 (the menu is open), the game sees them released. A key or button the UI took, or one pressed while
@@ -87,6 +89,25 @@ program starts itself again with `--menu` and exits. If the card cannot be writt
 paused, the menu says why, and "Return without saving" becomes available. If the restart fails, a
 message says so; card and settings are already saved. Quitting from either menu saves the same way.
 
+## Settings
+
+Both menus show the same rows; every change is saved at once in `config.json`.
+
+| Row | Values | Takes effect |
+|---|---|---|
+| Graphics: Internal resolution | 1x (native), 2x, 3x | when graphics start. In the main menu, Start game restarts the program once if the choice differs from the running one (`--menu --play`); in the game, after returning to the main menu |
+| Graphics: Widescreen (16:9) | on, off | when the game starts (it reads the console's aspect setting at boot); in the game, after returning to the main menu |
+| Graphics: Fullscreen | on, off | at once; F11 does the same, and the row follows it |
+| Audio: Volume | 0 to 100 % in steps of 5 | at once, on a squared curve (50 % is a quarter of the level), so the steps sound even |
+| Audio: Mute | on, off | at once |
+| Display: Game dimming, Menu opacity | 0 to 100 % | at once (in-game menu only) |
+
+A row whose value came from the command line or the environment (`--widescreen`, `PS2_SCALE`) is
+shown but locked, and says where the value came from. A game started from the command line has the
+same rows in its in-game menu: volume, mute and fullscreen work for that run, nothing is saved, and
+resolution and widescreen are locked to what the command line chose. At 100 % and not muted, the
+sound reaches the device unchanged.
+
 ## Configuration and memory cards
 
 Each game has its own folder, named by its game id from the manifest:
@@ -102,8 +123,9 @@ Portable mode is on when a file named `portable.txt` lies next to the executable
 real location counts, never the working directory. Without write access there, the menu says so
 and Play stays unavailable.
 
-`config.json` is versioned (`format_version`), names its game (`game_id`) and keeps keys it does
-not know, so later versions can add settings to the same file. It is written through a temporary
+`config.json` is versioned (`format_version`), names its game (`game_id`), holds the disc image,
+the memory card, the window and the settings (`graphics.render_scale`, `graphics.widescreen`,
+`audio.volume`, `audio.mute`, `menu.dim`, `menu.opacity`), and keeps keys it does not know, so later versions can add settings to the same file. It is written through a temporary
 file. A file that is not valid JSON is kept as `config.json.bad-<time>` and the defaults are used;
 a file of another game or of a newer format is read where possible but never overwritten; a value
 of the wrong type or out of range falls back to its default alone.

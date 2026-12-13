@@ -68,6 +68,30 @@ void read_values(const nlohmann::json &doc, Config &c, ConfigLoad &r) {
             else r.defaulted.push_back("window.fullscreen");
         }
     }
+    const auto number = [&](const nlohmann::json &group, const char *name, const char *key, int lo, int hi, int &out) {
+        const auto it = group.find(key);
+        if (it == group.end()) return;
+        if (it->is_number_integer() && it->get<long long>() >= lo && it->get<long long>() <= hi) out = it->get<int>();
+        else r.defaulted.push_back(std::string(name) + "." + key);
+    };
+    const auto flag = [&](const nlohmann::json &group, const char *name, const char *key, bool &out) {
+        const auto it = group.find(key);
+        if (it == group.end()) return;
+        if (it->is_boolean()) out = it->get<bool>();
+        else r.defaulted.push_back(std::string(name) + "." + key);
+    };
+    if (const nlohmann::json *graphics = object("graphics")) {
+        number(*graphics, "graphics", "render_scale", 1, kMaxRenderScale, c.render_scale);
+        flag(*graphics, "graphics", "widescreen", c.widescreen);
+    }
+    if (const nlohmann::json *audio = object("audio")) {
+        number(*audio, "audio", "volume", 0, 100, c.volume);
+        flag(*audio, "audio", "mute", c.mute);
+    }
+    if (const nlohmann::json *menu = object("menu")) {
+        number(*menu, "menu", "dim", 0, 100, c.menu_dim);
+        number(*menu, "menu", "opacity", 0, 100, c.menu_opacity);
+    }
 }
 
 }
@@ -154,6 +178,14 @@ bool save_config(const std::string &file, const std::string &game_id, Config &c,
         doc["window"]["height"] = c.window_height;
     }
     doc["window"]["fullscreen"] = c.fullscreen;
+    for (const char *group : {"graphics", "audio", "menu"})
+        if (!doc[group].is_object()) doc[group] = nlohmann::json::object();
+    doc["graphics"]["render_scale"] = c.render_scale;
+    doc["graphics"]["widescreen"] = c.widescreen;
+    doc["audio"]["volume"] = c.volume;
+    doc["audio"]["mute"] = c.mute;
+    doc["menu"]["dim"] = c.menu_dim;
+    doc["menu"]["opacity"] = c.menu_opacity;
     // invalid UTF-8 in a path must not throw: replace it in the file instead
     const std::string text = doc.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
     if (!ps2::files::write_atomic(file, text.data(), text.size(), &error)) return false;

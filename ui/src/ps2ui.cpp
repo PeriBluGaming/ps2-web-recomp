@@ -25,7 +25,11 @@ constexpr const char *kStart = "main.start";
 constexpr const char *kDisc = "main.disc";
 constexpr const char *kBrowse = "main.browse";
 constexpr const char *kPath = "main.path";
-constexpr const char *kSettings = "main.settings";
+constexpr const char *kScale = "settings.render_scale";
+constexpr const char *kWidescreen = "settings.widescreen";
+constexpr const char *kFullscreen = "settings.fullscreen";
+constexpr const char *kVolume = "settings.volume";
+constexpr const char *kMute = "settings.mute";
 constexpr const char *kMods = "main.mods";
 constexpr const char *kAboutGame = "main.about.game";
 constexpr const char *kAboutId = "main.about.id";
@@ -67,6 +71,9 @@ struct State {
     bool return_failed = false;
     Action action = Action::none;
     std::string entered_path;
+    // the settings rows of both menus
+    SettingsHost host;
+    char scale_desc[384] = "", widescreen_desc[384] = "";
     // the dialog for typing a path
     bool path_open = false, path_focus = false;
     std::string path_buffer;
@@ -220,6 +227,82 @@ void draw_path_entry(std::uint32_t width) {
 
 bool toast_visible() { return g.toast_until && SDL_GetTicks64() < g.toast_until; }
 
+// ---- the settings, the same rows in both menus
+
+bool is_setting(const char *key) {
+    return !std::strcmp(key, kScale) || !std::strcmp(key, kWidescreen) || !std::strcmp(key, kFullscreen) || !std::strcmp(key, kVolume) ||
+           !std::strcmp(key, kMute);
+}
+
+bool setting_enabled(const char *key) {
+    if (!g.host.get || !g.host.set) return false;
+    if (!std::strcmp(key, kScale)) return g.host.scale_lock.empty();
+    if (!std::strcmp(key, kWidescreen)) return g.host.widescreen_lock.empty();
+    return true;
+}
+
+bool settings_get(void *, const char *key, int *out) {
+    const bool backdrop = !std::strcmp(key, recomp::key_menu_dim) || !std::strcmp(key, recomp::key_menu_opacity);
+    if (!g.host.get || (!is_setting(key) && !backdrop)) return false;
+    const Settings s = g.host.get();
+    if (!std::strcmp(key, kScale)) *out = s.render_scale;
+    else if (!std::strcmp(key, kWidescreen)) *out = s.widescreen;
+    else if (!std::strcmp(key, kFullscreen)) *out = s.fullscreen;
+    else if (!std::strcmp(key, kVolume)) *out = s.volume;
+    else if (!std::strcmp(key, kMute)) *out = s.mute;
+    else if (!std::strcmp(key, recomp::key_menu_dim)) *out = s.menu_dim;
+    else *out = s.menu_opacity;
+    return true;
+}
+
+bool settings_set(void *, const char *key, int value) {
+    const bool backdrop = !std::strcmp(key, recomp::key_menu_dim) || !std::strcmp(key, recomp::key_menu_opacity);
+    if (!g.host.get || !g.host.set || (!is_setting(key) && !backdrop)) return false;
+    if (is_setting(key) && !setting_enabled(key)) return true;  // locked: the value stays
+    Settings s = g.host.get();
+    if (!std::strcmp(key, kScale)) s.render_scale = std::clamp(value, 1, 3);
+    else if (!std::strcmp(key, kWidescreen)) s.widescreen = value != 0;
+    else if (!std::strcmp(key, kFullscreen)) s.fullscreen = value != 0;
+    else if (!std::strcmp(key, kVolume)) s.volume = std::clamp(value, 0, 100);
+    else if (!std::strcmp(key, kMute)) s.mute = value != 0;
+    else if (!std::strcmp(key, recomp::key_menu_dim)) s.menu_dim = std::clamp(value, 0, 100);
+    else s.menu_opacity = std::clamp(value, 0, 100);
+    g.host.set(s);
+    return true;
+}
+
+// What the rows whose effect waits for a restart say now.
+void refresh_settings_text() {
+    const Settings s = g.host.get ? g.host.get() : Settings{};
+    const char *scale = "Sharper 3D picture at a higher cost. 2x suits most graphics cards; 3x needs a fast one.";
+    if (!g.host.scale_lock.empty()) scale = g.host.scale_lock.c_str();
+    else if (s.render_scale != g.host.running_scale)
+        scale = g.main_visible ? "Takes effect when the game starts: the program restarts once to apply it." : "Takes effect after you return to the main menu.";
+    std::snprintf(g.scale_desc, sizeof g.scale_desc, "%s", scale);
+    const char *wide = "A 16:9 picture, for games that offer it. The game reads it when it starts.";
+    if (!g.host.widescreen_lock.empty()) wide = g.host.widescreen_lock.c_str();
+    else if (!g.main_visible && s.widescreen != ps2::g_options.widescreen) wide = "Takes effect after you return to the main menu.";
+    std::snprintf(g.widescreen_desc, sizeof g.widescreen_desc, "%s", wide);
+}
+
+// The settings rows, for either menu.
+void settings_rows(recomp::Row *rows) {
+    static const char *const scale_choices[] = {"1x (native)", "2x", "3x"};
+    static const int scale_values[] = {1, 2, 3};
+    rows[0] = {kScale, "Graphics", "Internal resolution", g.scale_desc, recomp::RowKind::choice};
+    rows[0].minimum = 1;
+    rows[0].choices = scale_choices;
+    rows[0].choice_count = 3;
+    rows[0].choice_values = scale_values;
+    rows[1] = {kWidescreen, "Graphics", "Widescreen (16:9)", g.widescreen_desc, recomp::RowKind::toggle};
+    rows[2] = {kFullscreen, "Graphics", "Fullscreen", "Fill the screen. F11 switches it too.", recomp::RowKind::toggle};
+    rows[3] = {kVolume, "Audio", "Volume", "How loud the game is.", recomp::RowKind::number};
+    rows[3].maximum = 100;
+    rows[3].step = 5;
+    rows[4] = {kMute, "Audio", "Mute", "Silence the game.", recomp::RowKind::toggle};
+}
+constexpr std::size_t kSettingsRows = 5;
+
 recomp::Menu *current_menu() { return g.main_visible ? g.main_menu : g.game_menu; }
 
 void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
@@ -243,6 +326,7 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
     if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f)
         io.DisplayFramebufferScale = ImVec2(static_cast<float>(width) / io.DisplaySize.x, static_cast<float>(height) / io.DisplaySize.y);
     ImGui::NewFrame();
+    refresh_settings_text();
     if (g.panel) draw_panel(width, height);
     // the menu (or its toast) of the current screen
     recomp::draw(current_menu());
@@ -318,13 +402,14 @@ bool is_pointer(const SDL_Event &e) {
 bool main_enabled(void *, const char *key) {
     if (!std::strcmp(key, kStart)) return g.main.can_play;
     if (!std::strcmp(key, kBrowse)) return g.main.native_dialog;
+    if (is_setting(key)) return setting_enabled(key);
     return !std::strcmp(key, kPath) || !std::strcmp(key, kQuit);
 }
 
 bool main_value(void *, const char *key, char *out, std::size_t size) {
     const char *v = nullptr;
     if (!std::strcmp(key, kDisc)) v = g.main.disc_name.c_str();
-    else if (!std::strcmp(key, kSettings) || !std::strcmp(key, kMods)) v = "Later milestone";
+    else if (!std::strcmp(key, kMods)) v = "Later milestone";
     else if (!std::strcmp(key, kAboutGame)) v = g.app.title.c_str();
     else if (!std::strcmp(key, kAboutId)) v = g.id_value.c_str();
     else if (!std::strcmp(key, kAboutVersion)) v = g.app.version.c_str();
@@ -387,41 +472,42 @@ void create_main_menu() {
     static const char *const licenses_desc = "Dear ImGui (MIT), recomp-ui (MIT), SDL2 (zlib), wgpu-native (MIT / Apache-2.0), nlohmann/json (MIT), "
                                              "Native File Dialog Extended (zlib). No game data is part of this program.";
     static const char *const play_path_desc = "Type or paste the path of the disc image.";
-    static const char *const settings_desc = "Placeholder. Graphics, audio and input settings arrive in a later milestone.";
     static const char *const mods_desc = "Placeholder. Mod support arrives in a later milestone.";
     static const char *const quit_desc = "Close the program. Press twice.";
-    static recomp::Row rows[] = {
-        {kStart, "Play", "Start game", nullptr, recomp::RowKind::action},
-        {kDisc, "Play", "Disc image", nullptr, recomp::RowKind::info},
-        {kBrowse, "Play", "Choose disc image...", nullptr, recomp::RowKind::action},
-        {kPath, "Play", "Enter path...", play_path_desc, recomp::RowKind::action},
-        {kSettings, "Settings", "Settings", settings_desc, recomp::RowKind::info},
-        {kMods, "Mods", "Mods", mods_desc, recomp::RowKind::info},
-        {kAboutGame, "About", "Game", nullptr, recomp::RowKind::info},
-        {kAboutId, "About", "Game ID", nullptr, recomp::RowKind::info},
-        {kAboutVersion, "About", "Version", nullptr, recomp::RowKind::info},
-        {kAboutStorage, "About", "Saved in", nullptr, recomp::RowKind::info},
-        {kAboutLicenses, "About", "Licenses", nullptr, recomp::RowKind::info},
-        {kQuit, "Exit", "Quit", quit_desc, recomp::RowKind::action},
-    };
     // the descriptions that change point at strings kept in g
-    rows[0].description = g.start_desc;
-    rows[1].description = g.disc_desc;
-    rows[2].description = g.browse_desc;
-    rows[9].description = g.storage_desc;
-    rows[10].description = licenses_desc;
+    static recomp::Row rows[6 + kSettingsRows + 6];
+    std::size_t n = 0;
+    rows[n++] = {kStart, "Play", "Start game", g.start_desc, recomp::RowKind::action};
+    rows[n++] = {kDisc, "Play", "Disc image", g.disc_desc, recomp::RowKind::info};
+    rows[n++] = {kBrowse, "Play", "Choose disc image...", g.browse_desc, recomp::RowKind::action};
+    rows[n++] = {kPath, "Play", "Enter path...", play_path_desc, recomp::RowKind::action};
+    settings_rows(rows + n);
+    n += kSettingsRows;
+    rows[n++] = {kMods, "Mods", "Mods", mods_desc, recomp::RowKind::info};
+    rows[n++] = {kAboutGame, "About", "Game", nullptr, recomp::RowKind::info};
+    rows[n++] = {kAboutId, "About", "Game ID", nullptr, recomp::RowKind::info};
+    rows[n++] = {kAboutVersion, "About", "Version", nullptr, recomp::RowKind::info};
+    rows[n++] = {kAboutStorage, "About", "Saved in", g.storage_desc, recomp::RowKind::info};
+    rows[n++] = {kAboutLicenses, "About", "Licenses", licenses_desc, recomp::RowKind::info};
+    rows[n++] = {kQuit, "Exit", "Quit", quit_desc, recomp::RowKind::action};
     recomp::Hooks hooks;
     hooks.enabled = main_enabled;
     hooks.value = main_value;
+    hooks.get_int = settings_get;
+    hooks.set_int = settings_set;
     hooks.action = main_action;
     hooks.visibility = main_visibility;
     const std::string subtitle = g.app.subtitle.empty() ? g.app.game_id : g.app.subtitle;
-    g.main_menu = recomp::create_menu({g.app.title.c_str(), subtitle.c_str(), g.app.theme.c_str()}, rows, sizeof rows / sizeof rows[0], hooks);
+    refresh_settings_text();
+    g.main_menu = recomp::create_menu({g.app.title.c_str(), subtitle.c_str(), g.app.theme.c_str()}, rows, n, hooks);
 }
 
 // ---- the in-game menu
 
-bool game_enabled(void *, const char *key) { return std::strcmp(key, kReturnUnsaved) != 0 || g.return_failed; }
+bool game_enabled(void *, const char *key) {
+    if (is_setting(key)) return setting_enabled(key);
+    return std::strcmp(key, kReturnUnsaved) != 0 || g.return_failed;
+}
 
 bool game_action(void *, const char *key) {
     if (!std::strcmp(key, recomp::key_return_to_menu)) {
@@ -447,15 +533,18 @@ void game_visibility(void *, bool open) {
 }
 
 void create_game_menu() {
-    static recomp::Row extra[] = {
-        {kReturnUnsaved, "System", "Return without saving",
-         "Only after a failed save: go back to the main menu without the latest memory card changes.", recomp::RowKind::action},
-    };
+    static recomp::Row extra[kSettingsRows + 1];
+    settings_rows(extra);
+    extra[kSettingsRows] = {kReturnUnsaved, "System", "Return without saving",
+                            "Only after a failed save: go back to the main menu without the latest memory card changes.", recomp::RowKind::action};
     recomp::Hooks hooks;
     hooks.enabled = game_enabled;
     hooks.action = game_action;
     hooks.visibility = game_visibility;
-    g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused - settings have no effect yet", g.app.theme.c_str()}, extra, 1, hooks);
+    hooks.get_int = settings_get;
+    hooks.set_int = settings_set;
+    refresh_settings_text();
+    g.game_menu = recomp::create_game_menu({g.app.title.c_str(), "Paused", g.app.theme.c_str()}, extra, kSettingsRows + 1, hooks);
 }
 
 }
@@ -585,6 +674,24 @@ bool captures_pads() { return g.active && (g.main_visible || g.path_open || reco
 void set_app_info(const AppInfo &info) {
     g.app = info;
     refresh_main_text();
+    // the in-game menu was made at init with the default title: make it again with the game's
+    if (g.game_menu && !recomp::is_open(g.game_menu)) {
+        recomp::destroy(g.game_menu);
+        g.game_menu = nullptr;
+        create_game_menu();
+        if (g.host.get) {
+            const Settings s = g.host.get();
+            recomp::set_backdrop(g.game_menu, s.menu_dim, s.menu_opacity);
+        }
+    }
+}
+
+void set_settings_host(SettingsHost host) {
+    g.host = std::move(host);
+    if (g.host.get) {
+        const Settings s = g.host.get();
+        recomp::set_backdrop(g.game_menu, s.menu_dim, s.menu_opacity);
+    }
 }
 
 void show_main_menu() {

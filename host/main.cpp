@@ -34,7 +34,8 @@ int usage() {
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file] [--load-state file] [--widescreen] [--patches file]\n"
 #ifdef PS2_UI
-                 "       ps2run [--menu [--widescreen]]   the main menu: choose the disc image and start the game from it\n"
+                 "       ps2run [--menu [--widescreen]]   the main menu: choose the disc image and start the game from it;\n"
+                 "                                        --widescreen keeps 16:9 on for this run whatever the settings say\n"
 #endif
                  "with --load-state, the frames of --frames, --press, --axis and --save-state count on from the snapshot's\n");
     return 2;
@@ -72,14 +73,19 @@ std::filesystem::path learn_in_game_folder() {
 int main(int argc, char **argv) {
 #ifdef PS2_UI
     // a UI build without a game on the command line starts in its main menu; after --menu only
-    // --widescreen may follow, and it holds for the game started from the menu
+    // --widescreen (16:9 for this run, whatever the settings say) and --play (the program's own
+    // restart that applies a new resolution and starts the game at once) may follow
     bool menu = argc < 2 || !std::strcmp(argv[1], "--menu");
-    for (int i = 2; menu && i < argc; ++i) menu = !std::strcmp(argv[i], "--widescreen");
+    app::MenuArgs menu_args;
+    for (int i = 2; menu && i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--widescreen")) menu_args.widescreen = true;
+        else if (!std::strcmp(argv[i], "--play")) menu_args.play = true;
+        else menu = false;
+    }
     if (menu) {
-        ps2::g_options.widescreen = argc > 2;
         register_generated_code();
         register_generated_vu();
-        return app::run_main_menu();
+        return app::run_main_menu(menu_args);
     }
     if (argc == 2 && !std::strcmp(argv[1], "--no-menu")) return usage();
 #endif
