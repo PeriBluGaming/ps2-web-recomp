@@ -293,6 +293,29 @@ Tastatur und Controller lassen sich jetzt im Hauptmenü und im F2-Menü umbelege
 - Ohne Änderung bleibt alles wie vorher: WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
 - Ein echter Controller war beim Test nicht angeschlossen. Controller-Belegung, Deadzone und Vibration am Gerät prüft der Spieltest.
 
+## VSync und Audiogerät (13.12.2026)
+
+Zwei weitere Einstellungen im Hauptmenü und im F2-Menü (Commit `6b62e7b`):
+
+**Graphics → VSync** (Standard: aus, wie bisher)
+- Das Fenster wartet vor jedem Bild auf den Bildwechsel des Monitors. Dadurch gibt es kein Tearing, aber etwas mehr Verzögerung.
+- Die Umschaltung wirkt ab dem nächsten Bild.
+- Driver läuft weiter mit 50 fps. Auf einem 60-Hz-Monitor werden die 50 Bilder dabei ungleichmäßig verteilt; das liegt an PAL. Ein Monitor mit variabler Bildrate (G-Sync/FreeSync) vermeidet das.
+
+**Audio → Output device**
+- Zur Wahl stehen der Systemstandard und die angeschlossenen Ausgabegeräte. Der Wechsel wirkt sofort, auch mitten im Spiel. Was schon in der Warteschlange liegt, spielt auf dem neuen Gerät weiter.
+- Fehlt das gespeicherte Gerät beim Start, steht es als „(not connected)“ in der Liste, und der Standard spielt.
+- Damit der Wechsel unter laufender Emulation sicher ist, schützt jetzt eine eigene Sperre den Tonpuffer statt der Gerätesperre von SDL.
+
+**Speicherung:** in `config.json` als `graphics.vsync` und `audio.device`.
+
+**Absicherung:**
+- Im Menü umgeschaltet: Das Log zeigt „vsync on“ und den Gerätenamen.
+- Im Spiel mit VSync und ausdrücklich gewähltem Gerät gestartet: 50 fps, Ton läuft.
+- Über F2 zurück auf den Standard gewechselt: Der aufgezeichnete Ton läuft nach dem Menü weiter.
+- Neue Config-Tests.
+- WWR und Driver bild- und zyklengleich, ctest 8/10 wie bisher.
+
 ## Offene Punkte
 
 - Beim Laden wartet die Emulation gelegentlich auf die Bildausgabe des Render-Threads. Meist sind es 50–90 ms, vereinzelt bis 280 ms. Der Render-Thread ist dabei beschäftigt, nicht die GPU. Noch nicht untersucht.
