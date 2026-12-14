@@ -1947,6 +1947,22 @@ void configure_surface() {
     config.height = std::max(g_surface_height, 1u);
     config.presentMode = g_present_mode;
     config.alphaMode = WGPUCompositeAlphaMode_Auto;
+#ifndef __EMSCRIPTEN__
+    // Three frames in flight (four swapchain images) instead of wgpu's two: wgpu waits on the CPU
+    // until the compositor hands an image back, and Gamescope (Steam Deck) keeps them long enough
+    // that with three images the render thread waited 12 ms a frame. PS2_FRAME_LATENCY=<1..4> for
+    // measurements.
+    static const std::uint32_t latency = [] {
+        const char *env = std::getenv("PS2_FRAME_LATENCY");
+        const int n = std::clamp(env ? std::atoi(env) : 3, 1, 4);
+        std::fprintf(stderr, "[gpu] up to %d frames in flight\n", n);
+        return static_cast<std::uint32_t>(n);
+    }();
+    WGPUSurfaceConfigurationExtras extras{};
+    extras.chain.sType = static_cast<WGPUSType>(WGPUSType_SurfaceConfigurationExtras);
+    extras.desiredMaximumFrameLatency = latency;
+    config.nextInChain = &extras.chain;
+#endif
     wgpuSurfaceConfigure(g_surface, &config);
 }
 

@@ -791,7 +791,12 @@ SDL_AudioDeviceID open_audio_device() {
         else std::fprintf(stderr, "[window] audio device \"%s\"\n", g_audio_device.c_str());
     }
     if (!id) id = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (id) SDL_PauseAudioDevice(id, 0);
+    if (id) {
+        const char *driver = SDL_GetCurrentAudioDriver();
+        std::fprintf(stderr, "[window] audio: driver %s, %s, %d Hz, %d channels, %d samples per block\n", driver ? driver : "?",
+                     g_audio_device.empty() ? "the system's default device" : "the chosen device", have.freq, have.channels, have.samples);
+        SDL_PauseAudioDevice(id, 0);
+    }
     return id;
 }
 

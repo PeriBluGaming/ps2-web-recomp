@@ -617,6 +617,26 @@ Die CPU-Arbeit des Render-Threads liegt auf dem PC bei etwa 9 ms pro Bild: Zeich
 2 ms, Stapel abschließen 1,2 ms, Abschicken 1,7 ms (davon 1,3 ms in WebGPU), der Rest im Auswerten
 der GS-Daten.
 
+Auf dem Deck brachte der erste Schritt keine messbare Verbesserung: Die Aufträge pro Bild sanken
+um 24–31 %, die Bildrate blieb bei 39,5 fps (mit `PS2_DECODE=0` bei 40,3 fps). Die Leerläufe der
+GPU sind also nicht der Engpass. Laut Zeitstempeln ist die GPU auf dem Deck nur zu etwa 5 % mit
+unseren Rechenaufträgen beschäftigt.
+
+Zweiter Schritt: mehr Bilder in der Swapchain. Der Render-Thread wartete pro Bild 12–13 ms darauf,
+dass ihm die Bildausgabe ein freies Bild gibt. wgpu wartet dabei auf der CPU, bis Gamescope eines
+der drei Bilder zurückgibt, und Gamescope behält sie lange genug, dass dieses Warten zur reinen
+Rechenzeit hinzukommt (≈ 12,6 + 12 ms ≈ 40 fps). Ein eigener Ausgabe-Thread hilft hier nicht:
+wgpu hält während des Wartens eine Sperre, an der jedes Abschicken von GPU-Arbeit aus einem
+anderen Thread ebenfalls warten müsste. Stattdessen erlaubt die Bildausgabe jetzt drei statt zwei
+Bilder in Arbeit, also vier Swapchain-Bilder statt drei. `PS2_FRAME_LATENCY=1…4` stellt das für
+Messungen ein; das Log nennt den Wert (`[gpu] up to 3 frames in flight`). Ob das auf dem Deck
+wirkt, zeigt der nächste Messlauf.
+
+Ton: In zwei Deck-Läufen fehlte der Ton, obwohl die Diagnosedaten dieselben Werte zeigen wie in
+den Läufen mit Ton zuvor (960 Samples pro Bild erzeugt und an das Gerät übergeben). Das Log nennt
+jetzt den Tontreiber, das Gerät und das Format (`[window] audio: driver …`), damit sich so ein
+Fall künftig einordnen lässt.
+
 ## Offene Punkte
 
 - Cheats: ob das Spielerobjekt in späteren Missionen an derselben Stelle liegt, ist offen (der Cheat schreibt sonst nichts). Weitere Cheats (unzerstörbares Auto, Geld) folgen.
