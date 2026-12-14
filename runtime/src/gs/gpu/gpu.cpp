@@ -762,9 +762,12 @@ void batch_ranges() {
     b.ry0 = b.miny;
     b.rx1 = b.maxx;
     b.ry1 = b.maxy;
-    b.fb_range = region(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
-    b.z_range = region(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
-    b.fb2_range = b.two ? region(b.fbp2, b.fbw, b.fpsm2, b.minx, b.miny, b.maxx, b.maxy) : Range{};
+    // the pages from the first to the last row the batch draws into. Frame and Z buffers start on a
+    // page, so the rows above the batch can be left out: games keep CLUTs and small textures there,
+    // and every CLUT loaded from them would otherwise end the batch (Driver: ~80 batches a frame)
+    b.fb_range = pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
+    b.z_range = pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
+    b.fb2_range = b.two ? pages(b.fbp2, b.fbw, b.fpsm2, b.minx, b.miny, b.maxx, b.maxy) : Range{};
 }
 
 bool batch_conflict(const Range &r, bool clut) {

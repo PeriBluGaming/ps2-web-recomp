@@ -582,6 +582,41 @@ Die dunkleren Seiten sind damit sehr wahrscheinlich das Aussehen des Spiels selb
 der Bildmitte) und kein Fehler der Darstellung. Ein Vergleich mit einer echten PS2 oder PCSX2 steht
 noch aus.
 
+## Steam Deck: Leistung (14.12.2026)
+
+Auf dem Deck lief das Spiel mit 39 fps (Standard-Takt) bzw. 42 fps (GPU fest auf 1600 MHz), also
+spürbar verlangsamt (79 bzw. 85 % der echten Geschwindigkeit) und mit Tonaussetzern. 50 Hz allein
+änderte nichts. Die Messdaten (`PS2_DIAG`, Mittel pro Bild) zeigen, wo die Zeit bleibt:
+
+| | Standard | 1600 MHz |
+|---|---|---|
+| Emulation rechnet | 17,8 ms | 17,3 ms |
+| Emulation wartet auf die Bildausgabe | 7,7 ms | 6,4 ms |
+| Render-Thread gesamt | 25,3 ms | 23,5 ms |
+| davon Warten auf ein freies Bild der GPU | 12,2 ms | 10,0 ms |
+
+Der Render-Thread ist der Engpass. Etwa die Hälfte seiner Zeit wartet er darauf, dass die GPU ein
+Bild freigibt. Das GPU-Profil zählt aber nur 2–5 ms echte Rechenzeit pro Bild. Die übrige GPU-Zeit
+geht in den Übergängen zwischen den rund 900 kleinen Aufträgen pro Bild verloren: Jeder Auftrag
+liest und schreibt denselben Speicher, die GPU muss davor jedes Mal leerlaufen.
+
+Erster Schritt: weniger Stapel. Ein Stapel endete bisher, wenn eine Farbtabelle aus einem Bereich
+geladen wurde, in den er zeichnet. Dieser Bereich wurde immer ab dem Anfang des Puffers gerechnet.
+Driver legt seine Farbtabellen oben in einen Puffer, in den es weiter unten zeichnet, und beendete
+dadurch rund 80 Stapel pro Bild ohne Grund. Jetzt zählen nur die Seitenzeilen, die der Stapel
+tatsächlich berührt. In der Stadt-Szene aus dem Spieltest sinken die GPU-Aufträge pro Bild von etwa
+900 auf 746 (−17 %); die Bilder von WWR und Driver bleiben bitgleich.
+
+Die übrigen Stapelenden pro Bild sind echte Abhängigkeiten:
+- etwa 105 Wechsel des Zielpuffers;
+- 78 Mal liest die Nachbearbeitung, was sie im selben Stapel gezeichnet hat (Streifen mit einem
+  Texel Rand);
+- etwa 55 Uploads in einen Texturbereich, den der Stapel noch liest.
+
+Die CPU-Arbeit des Render-Threads liegt auf dem PC bei etwa 9 ms pro Bild: Zeichenbefehle umsetzen
+2 ms, Stapel abschließen 1,2 ms, Abschicken 1,7 ms (davon 1,3 ms in WebGPU), der Rest im Auswerten
+der GS-Daten.
+
 ## Offene Punkte
 
 - Cheats: ob das Spielerobjekt in späteren Missionen an derselben Stelle liegt, ist offen (der Cheat schreibt sonst nichts). Weitere Cheats (unzerstörbares Auto, Geld) folgen.
