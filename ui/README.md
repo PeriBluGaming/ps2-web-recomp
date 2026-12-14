@@ -34,7 +34,7 @@ The web build (`ps2web`) and a runner without SDL2 never include the UI, whateve
 | CMake option | Default | Effect |
 |---|---|---|
 | `PS2_UI` | `OFF` | the UI and the main menu |
-| `PS2_UI_NATIVE_DIALOG` | `ON` | the system's file dialog for choosing the disc image (Windows: IFileDialog; macOS: NSOpenPanel; Linux: the XDG desktop portal over D-Bus, which needs `libdbus-1-dev`). Off: path field and drag and drop only |
+| `PS2_UI_NATIVE_DIALOG` | `ON` | the system's file dialog for choosing the disc image (Windows: IFileDialog; macOS: NSOpenPanel; Linux: the XDG desktop portal over D-Bus, which needs `libdbus-1-dev`). Off: the UI's own file browser, path field and drag and drop |
 | `PS2_TEST_HOOKS` | `OFF` in Release and MinSizeRel, `ON` otherwise | the test switches marked *test* below; a release build leaves them out |
 | `PS2_MANIFEST` | `<PS2_GENERATED>/manifest.json` | the build manifest embedded into `ps2run` (title, game id, the programs with serial and SHA-256); `scripts/port.py` writes it with `scripts/manifest.py`. Without one, disc images are checked by program name only |
 
@@ -51,14 +51,16 @@ line, the file dialog and drag and drop alike.
 | `ps2run --menu --play` | the main menu's own restart when a new internal resolution needs fresh graphics: it goes straight into the game with the chosen disc image |
 | `PS2_SCALE=1\|2\|3` | the internal resolution for this run, over the Graphics setting (the row is locked and says why) |
 | F2 | in the game: open or close the in-game menu (arrows, Enter, Esc; D-pad, A, B on a controller); the open menu pauses the game |
+| Select + Start | the same on a controller without a keyboard (Steam Deck): hold Select, press Start; whichever of the two comes second opens or closes the menu |
 | F5 / F8 | in the game (main menu builds): save to / load from the quick slot; a notice says how it went (see "Save states") |
 | Esc | in the main menu: back; at the top, Esc twice within 3 seconds quits |
 | F11 | fullscreen on or off, also while a menu is open |
 | F1 | the M1 prototype panel, only with `PS2_UI_DEBUG=1` |
+| `PS2_NO_FILE_DIALOG=1` | the UI's own file browser instead of the system's file dialog |
 | `PS2_UI=0` | start a UI build without its UI (command line only; the main menu needs the UI) |
 | `PS2_UI_DEBUG=1` | allow the prototype panel (F1); `PS2_UI_SHOW=1` shows it from the first frame |
 | `PS2_GPU_VALIDATION=1` | turn on the GPU backend's validation (D3D12 debug layer; Vulkan validation layers if installed) and print what wgpu reports |
-| `PS2_KEY_TEST="<ms>:<key> ..."` | *test:* presses each key (SDL's name: `F5`, `Return`, `Down`) that many milliseconds after the game started, through the same path as a real key; builds with `PS2_TEST_HOOKS` |
+| `PS2_KEY_TEST="<ms>:<key> ..."` | *test:* presses each key (SDL's name: `F5`, `Return`, `Down`) that many milliseconds after the window began taking input (the main menu included), through the same path as a real key; builds with `PS2_TEST_HOOKS` |
 | `PS2_UI_TRACE=1` | *test:* print the input events the UI sees and what reaches the emulated pads |
 | `PS2_PAUSE_TEST=<run ms>,<pause ms>,<cycles>[,<first after ms>]` | *test:* pause and resume by itself (also without the UI) |
 | `PS2_AUDIO_RECORD=<file>` | *test:* write what goes to the audio device as raw 48 kHz stereo 16-bit |
@@ -72,7 +74,16 @@ the game is paused, stays away from the game until it is released.
 
 The disc image can be chosen with the system's file dialog (filtered to `.iso`), by dropping the
 file onto the window, or by typing or pasting its path (any length; quotes are removed). Cancelling
-any of them changes nothing. Every chosen image is checked before it is accepted
+any of them changes nothing.
+
+Where the system's dialog is missing (a build without it, `PS2_NO_FILE_DIALOG=1`) or fails (a
+Linux system without the desktop portal's file chooser, such as the Steam Deck's game mode: from
+then on for the rest of the run), "Choose disc image..." opens the UI's own file browser instead:
+folders and `.iso` files, hidden entries left out. Arrows or D-pad move, Enter, Right or A opens a
+folder or chooses the image, Backspace, Left or B goes up one folder, Esc, Y or Select cancels,
+PageUp/PageDown or L1/R1 move a page. The mouse works too: one click opens a folder, a double click
+chooses an image. "Places" lists the home folder, the drives (Windows) or removable media under
+`/run/media` and `/media` and the whole system (Linux). Every chosen image is checked before it is accepted
 (`ps2/disc_check.hpp`): an ISO image with 2048-byte sectors, complete, with a SYSTEM.CNF whose
 BOOT2 program is one this build translated; with a manifest also the program's SHA-256, which
 tells regions and revisions apart. Each failure has its own message, and a bad image never
@@ -305,6 +316,7 @@ fades out over 5 ms and back in after the pause, once enough is queued again.
 | `cmake/embed_fonts.cmake` | turns the Inter font files into byte arrays at configure time |
 | `../third_party/inter/` | Inter v4.1, regular and semibold (SIL OFL 1.1), see its `VENDORED.md` |
 | `src/file_dialog.cpp` | the native file dialog (Native File Dialog Extended) |
+| `src/file_browser.cpp` | the UI's own file browser, where the native dialog is missing or fails |
 | `../host/app/` | the main menu's program side: manifest, storage folders, configuration, disc image choice, restart |
 | `../third_party/nfd/` | Native File Dialog Extended as a git submodule, pinned to `v1.4.1` (zlib licence) |
 | `../third_party/json/` | nlohmann/json as a git submodule, pinned to `v3.12.0` (MIT licence) |

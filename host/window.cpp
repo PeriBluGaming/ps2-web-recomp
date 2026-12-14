@@ -288,7 +288,8 @@ std::function<void()> g_game_tick;
 
 #ifdef PS2_TEST_HOOKS
 // PS2_KEY_TEST="<ms>:<key> ...": presses each key (SDL's name: F5, Return, Down) that many
-// milliseconds after the game started, as the player would; for tests of the keys and menus.
+// milliseconds after the window began taking input (main menu included), as the player would; for
+// tests of the keys and menus.
 void key_test() {
     struct Key {
         std::uint64_t at;
@@ -328,7 +329,7 @@ void key_test() {
 
 void poll() {
 #ifdef PS2_TEST_HOOKS
-    if (!g_in_menu) key_test();
+    key_test();
 #endif
     SDL_Event e;
     while (SDL_PollEvent(&e)) {

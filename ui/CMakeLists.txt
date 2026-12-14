@@ -44,7 +44,7 @@ set(PS2UI_FONTS_OUT "${CMAKE_CURRENT_BINARY_DIR}/inter_fonts.cpp")
 ps2ui_embed_fonts("${PS2UI_FONTS_OUT}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_fonts.cmake")
 
-add_library(ps2ui STATIC src/ps2ui.cpp src/recomp_adapter.cpp src/recomp_view.cpp src/file_dialog.cpp src/theme_file.cpp
+add_library(ps2ui STATIC src/ps2ui.cpp src/recomp_adapter.cpp src/recomp_view.cpp src/file_dialog.cpp src/file_browser.cpp src/theme_file.cpp
     "${PS2UI_FONTS_OUT}")
 # recomp_view.cpp draws recomp-ui's menu model itself, through the model's internal header
 target_include_directories(ps2ui PUBLIC include PRIVATE "${PS2_WGPU_DIR}/include" "${PS2UI_RECOMP_UI}/common")

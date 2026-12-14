@@ -49,6 +49,7 @@ struct App {
     mods::Found mods;       // the mods found at the start
     mods::Found cheats;     // the cheats found when the game starts (patch group n + 1: cheats.mods[n])
     std::uint64_t cheats_on = 0;
+    bool dialog_failed = false;  // the system's file dialog failed once: the UI's own browser from then on
 };
 
 std::string file_name(const std::string &path) {
@@ -75,7 +76,7 @@ std::string start_problem(const App &a) {
 
 void refresh(App &a) {
     ps2ui::MainMenuState s;
-    s.native_dialog = ps2ui::native_dialog_available();
+    s.native_dialog = ps2ui::native_dialog_available() && !a.dialog_failed;
     s.disc_name = a.disc_path.empty() ? "none" : file_name(a.disc_path);
     if (a.disc_path.empty()) {
         s.disc_message = "No disc image chosen yet. Choose the game's disc image (.iso) or drop it onto this window.";
@@ -198,14 +199,22 @@ void choose(App &a, const std::string &path) {
     refresh(a);
 }
 
+// The system's file dialog where there is one; otherwise, or once it failed (a Linux system without
+// the desktop portal's file chooser, such as the Steam Deck's game mode), the UI's own browser.
 void browse(App &a) {
+    if (!ps2ui::native_dialog_available() || a.dialog_failed) {
+        ps2ui::open_file_browser(parent_folder(a.disc_path));
+        return;
+    }
     std::string path, error;
     switch (ps2ui::choose_disc_image(parent_folder(a.disc_path), path, error)) {
     case ps2ui::DialogResult::chosen: choose(a, path); break;
     case ps2ui::DialogResult::cancelled: break;  // the selection stays as it was
     case ps2ui::DialogResult::failed:
-        ps2ui::notify("The file dialog is not available", error + "\nEnter the path instead, or drop the file onto the window.", 9000);
-        ps2ui::open_path_entry(a.disc_path);
+        std::fprintf(stderr, "[app] file dialog failed (%s): using the built-in browser from now on\n", error.c_str());
+        a.dialog_failed = true;
+        refresh(a);
+        ps2ui::open_file_browser(parent_folder(a.disc_path));
         break;
     }
 }

@@ -3,6 +3,7 @@
 #include <SDL.h>
 
 #include <cstdio>
+#include <cstdlib>
 
 #ifdef PS2UI_NATIVE_DIALOG
 #include <nfd.h>
@@ -17,7 +18,9 @@ SDL_Window *window();
 
 bool native_dialog_available() {
 #ifdef PS2UI_NATIVE_DIALOG
-    return true;
+    // PS2_NO_FILE_DIALOG=1: the UI's own file browser instead of the system's dialog
+    static const bool off = std::getenv("PS2_NO_FILE_DIALOG") != nullptr;
+    return !off;
 #else
     return false;
 #endif

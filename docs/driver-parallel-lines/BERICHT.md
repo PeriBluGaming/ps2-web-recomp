@@ -551,6 +551,37 @@ schreibt deshalb nur, wenn dieser Zeiger stimmt. In späteren Missionen kann das
 dann wirkt der Cheat nicht, schreibt aber auch nichts Falsches. Geprüft im Fenster: Cheat im Pausenmenü
 eingeschaltet, nach 220 s Gesundheit 100. Ohne Cheat scheitert die Mission nach etwa 160 s.
 
+## Steam Deck: Dateiauswahl und Menü per Controller (14.12.2026)
+
+Der erste Test auf dem Steam Deck lief auf Anhieb. Zwei Dinge fehlten aber für die Bedienung ohne
+Tastatur:
+
+- **Dateiauswahl:** Im Spielmodus des Decks gibt es den Dateiauswahl-Dienst des Desktop-Portals
+  nicht („No such interface org.freedesktop.portal.FileChooser“). „Choose disc image...“ öffnet
+  deshalb jetzt ein eigenes Auswahlfenster, wenn der Systemdialog fehlt oder einmal gescheitert ist.
+  Das Fenster zeigt Ordner und `.iso`-Dateien und lässt sich mit Tastatur, Maus oder Controller
+  bedienen. Unter „Places“ stehen der Home-Ordner, Wechseldatenträger (SD-Karte unter `/run/media`)
+  und das ganze System. Mit `PS2_NO_FILE_DIALOG=1` lässt es sich auch unter Windows erzwingen. Der
+  Test unter Windows mit simulierten Tasten zeigte: Ordner öffnen, zurückgehen, das Abbild wählen
+  (es wird geprüft und gespeichert) und Abbrechen mit Esc funktionieren.
+- **In-Game-Menü:** Select gedrückt halten und Start drücken öffnet oder schließt das Menü (wie F2).
+
+## Dunklere Bildränder (14.12.2026)
+
+Im Spieltest fielen links und rechts dunklere Bereiche auf, unter Linux und unter Windows. Geprüft
+wurde eine Szene aus dem Spielstand des Tests:
+
+- Software- und GPU-Renderer liefern dasselbe Bild. Die Helligkeit von linkem Rand, Mitte und
+  rechtem Rand stimmt auf 0,2 Stufen überein.
+- Es gibt keine harte senkrechte Kante an den Grenzen der 32 Pixel breiten Streifen, mit denen das
+  Spiel seine Nachbearbeitung zeichnet. Keine Spalte springt in mehr als etwa 45 % der Zeilen in
+  dieselbe Richtung; das sind Kanten im Bildinhalt.
+- Der Tiefen-Dunst des Spiels hellt nur ferne Objekte auf, nahe Häuser am Rand bleiben dunkler.
+
+Die dunkleren Seiten sind damit sehr wahrscheinlich das Aussehen des Spiels selbst (Dunst und Licht in
+der Bildmitte) und kein Fehler der Darstellung. Ein Vergleich mit einer echten PS2 oder PCSX2 steht
+noch aus.
+
 ## Offene Punkte
 
 - Cheats: ob das Spielerobjekt in späteren Missionen an derselben Stelle liegt, ist offen (der Cheat schreibt sonst nichts). Weitere Cheats (unzerstörbares Auto, Geld) folgen.

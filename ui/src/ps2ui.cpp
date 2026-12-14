@@ -5,6 +5,7 @@
 #include "theme_file.hpp"
 
 #include "ps2/files.hpp"
+#include "file_browser.hpp"
 #include "ps2/system.hpp"
 
 #include <SDL.h>
@@ -732,7 +733,7 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
         recomp::set_toast(g.game_menu, nullptr, nullptr);
     }
     const bool menu = recomp::is_open(g.game_menu) || (g.main_visible && recomp::is_open(g.main_menu));
-    if (!g.panel && !menu && !g.path_open && !toast_visible()) return;
+    if (!g.panel && !menu && !g.path_open && !browser::is_open() && !toast_visible()) return;
     int window_w = 0, window_h = 0;
     SDL_GetWindowSize(g.window, &window_w, &window_h);
     if (window_w > 0 && window_h > 0) {
@@ -756,6 +757,12 @@ void overlay(void *pass, std::uint32_t width, std::uint32_t height, void *) {
     recomp::draw(current_menu());
     if (g.main_visible && recomp::is_open(g.main_menu)) draw_logo();
     if (g.path_open) draw_path_entry(width);
+    if (browser::is_open()) {
+        if (std::string chosen; browser::draw(chosen)) {
+            g.entered_path = chosen;
+            g.action = Action::enter_path;
+        }
+    }
     ImGui::Render();
     ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), static_cast<WGPURenderPassEncoder>(pass));
     const std::uint64_t ticks = SDL_GetPerformanceCounter() - start;
@@ -894,7 +901,7 @@ bool main_set(void *context, const char *key, int value) { return mods_set(key, 
 bool main_enabled(void *, const char *key) {
     if (bool enabled; mods_enabled(key, enabled)) return enabled;
     if (!std::strcmp(key, kStart)) return g.main.can_play;
-    if (!std::strcmp(key, kBrowse)) return g.main.native_dialog;
+    if (!std::strcmp(key, kBrowse)) return true;  // the system's dialog, or the UI's own browser
     if (is_setting(key)) return setting_enabled(key);
     if (bool enabled; controls_enabled(key, enabled)) return enabled;
     return !std::strcmp(key, kPath) || !std::strcmp(key, kQuit);
@@ -963,7 +970,7 @@ void refresh_main_text() {
     std::snprintf(g.disc_desc, sizeof g.disc_desc, "%s", g.main.disc_message.c_str());
     std::snprintf(g.browse_desc, sizeof g.browse_desc, "%s",
                   g.main.native_dialog ? "Pick the disc image in your system's file dialog. You can also drop the file onto this window."
-                                       : "No file dialog in this build: enter the path or drop the file onto this window.");
+                                       : "Pick the disc image in a list of folders, with the keyboard, mouse or controller. You can also drop the file onto this window.");
     std::snprintf(g.storage_desc, sizeof g.storage_desc, "%s", g.app.storage.c_str());
     g.id_value = g.app.game_id + (g.app.region.empty() ? "" : " (" + g.app.region + ")");
 }
@@ -1286,6 +1293,14 @@ bool handle_event(const SDL_Event &e) {
             std::fprintf(stderr, "[ui] trace text \"%s\"\n", e.text.text);
     }
     if (g.bind_kind) return binding_event(e);
+    // the file browser takes everything that is input, F11 aside; the mouse works it through ImGui
+    if (browser::is_open()) {
+        if (is_pointer(e)) {
+            ImGui_ImplSDL2_ProcessEvent(&e);
+            return true;
+        }
+        return browser::handle_event(e);
+    }
     // the path dialog takes everything that is input, F11 aside
     if (g.path_open) {
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11) return false;
@@ -1299,6 +1314,17 @@ bool handle_event(const SDL_Event &e) {
             return true;
         }
         if (e.key.keysym.scancode == SDL_SCANCODE_F2 && !g.main_visible) {
+            if (recomp::is_open(g.game_menu)) recomp::close(g.game_menu);
+            else recomp::open(g.game_menu);
+            return true;
+        }
+    }
+    // Select and Start together open or close the in-game menu, for a controller without a keyboard
+    // (Steam Deck): whichever comes second toggles it
+    if (e.type == SDL_CONTROLLERBUTTONDOWN && !g.main_visible &&
+        (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK || e.cbutton.button == SDL_CONTROLLER_BUTTON_START)) {
+        const auto other = e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK ? SDL_CONTROLLER_BUTTON_START : SDL_CONTROLLER_BUTTON_BACK;
+        if (SDL_GameController *pad = SDL_GameControllerFromInstanceID(e.cbutton.which); pad && SDL_GameControllerGetButton(pad, other)) {
             if (recomp::is_open(g.game_menu)) recomp::close(g.game_menu);
             else recomp::open(g.game_menu);
             return true;
@@ -1341,10 +1367,10 @@ bool handle_event(const SDL_Event &e) {
 }
 
 bool captures_keyboard() {
-    return g.active && (g.main_visible || g.path_open || recomp::is_open(g.game_menu) || (g.panel && ImGui::GetIO().WantCaptureKeyboard));
+    return g.active && (g.main_visible || g.path_open || browser::is_open() || recomp::is_open(g.game_menu) || (g.panel && ImGui::GetIO().WantCaptureKeyboard));
 }
 
-bool captures_pads() { return g.active && (g.main_visible || g.path_open || recomp::is_open(g.game_menu)); }
+bool captures_pads() { return g.active && (g.main_visible || g.path_open || browser::is_open() || recomp::is_open(g.game_menu)); }
 
 void set_app_info(const AppInfo &info) {
     g.app = info;
@@ -1449,6 +1475,11 @@ void open_path_entry(const std::string &initial) {
     g.path_open = true;
     g.path_focus = true;
     ImGui::GetIO().ClearInputKeys();
+}
+
+void open_file_browser(const std::string &folder) {
+    if (!g.active) return;
+    browser::open(folder);
 }
 
 void notify(const std::string &title, const std::string &body, int ms) {

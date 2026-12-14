@@ -119,7 +119,7 @@ struct SaveStatesHost {
 enum class Action {
     none,
     play,                   // main menu: start the game
-    browse,                 // main menu: open the native file dialog
+    browse,                 // main menu: choose the disc image (native file dialog or the UI's own browser)
     enter_path,             // main menu: a path was typed in (take_path)
     quit,                   // main menu or in-game menu: leave the program
     return_to_menu,         // in-game menu: back to the main menu
@@ -164,6 +164,9 @@ Action take_action();
 std::string take_path();
 // Opens the dialog for typing a path (any length), starting with `initial`.
 void open_path_entry(const std::string &initial);
+// Opens the UI's own file browser in `folder`, for a system without a usable file dialog. A chosen
+// disc image comes back like a typed path: Action::enter_path, then take_path.
+void open_file_browser(const std::string &folder);
 
 // A notice over everything for `ms` milliseconds.
 void notify(const std::string &title, const std::string &body, int ms = 6000);
