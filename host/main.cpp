@@ -9,6 +9,7 @@
 #ifdef PS2_UI
 #include "app/app.hpp"
 #include "app/manifest.hpp"
+#include "app/run_log.hpp"
 #include "ps2/disc_check.hpp"
 #endif
 
@@ -74,13 +75,16 @@ int main(int argc, char **argv) {
 #ifdef PS2_UI
     // a UI build without a game on the command line starts in its main menu; after --menu only
     // --widescreen (16:9 for this run, whatever the settings say) and --play (the program's own
-    // restart that applies a new resolution and starts the game at once) may follow
+    // restart that applies a new resolution and starts the game at once) mean something; others are ignored
     bool menu = argc < 2 || !std::strcmp(argv[1], "--menu");
+    if (menu) run_log::start();  // from here on stderr also goes into the log file (see run_log.hpp)
     app::MenuArgs menu_args;
     for (int i = 2; menu && i < argc; ++i) {
         if (!std::strcmp(argv[i], "--widescreen")) menu_args.widescreen = true;
         else if (!std::strcmp(argv[i], "--play")) menu_args.play = true;
-        else menu = false;
+        // launchers add arguments of their own (Steam passes a lone "\" to some shortcuts): the
+        // menu starts all the same
+        else std::fprintf(stderr, "[app] ignoring the argument \"%s\" after --menu\n", argv[i]);
     }
     if (menu) {
         register_generated_code();

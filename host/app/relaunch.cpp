@@ -1,6 +1,7 @@
 #include "relaunch.hpp"
 
 #include "paths.hpp"
+#include "run_log.hpp"
 
 #include "ps2/files.hpp"
 
@@ -55,6 +56,8 @@ bool relaunch(const std::vector<std::string> &args, std::string &error) {
         error = "cannot tell where the program is";
         return false;
     }
+    // stderr back as it was: the new program writes its own log and must not inherit this one's pipe
+    run_log::stop();
     const std::wstring exe_w = ps2::files::native(exe).wstring();
     std::wstring command = quote(exe_w);
     for (const std::string &a : args) command += L" " + quote(ps2::files::native(a).wstring());
@@ -113,6 +116,9 @@ bool relaunch(const std::vector<std::string> &args, std::string &error) {
     std::vector<char *> argv;
     for (std::string &a : all) argv.push_back(a.data());
     argv.push_back(nullptr);
+    // stderr back as it was: the log's reader thread does not survive exec, its pipe would be left
+    // without a reader (SIGPIPE at the new image's first message); the new image writes its own log
+    run_log::stop();
     // nothing but stdin, stdout and stderr survives into the new image (graphics and audio
     // devices, sockets); marked rather than closed, so a failed exec leaves this process whole
 #ifdef __linux__

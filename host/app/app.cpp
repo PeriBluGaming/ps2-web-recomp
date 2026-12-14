@@ -5,6 +5,7 @@
 #include "mods.hpp"
 #include "paths.hpp"
 #include "relaunch.hpp"
+#include "run_log.hpp"
 #include "save_states.hpp"
 
 #include "../window.hpp"
@@ -427,9 +428,26 @@ struct MenuTest {
 }
 
 int run_main_menu(const MenuArgs &args) {
+    // a launcher (Steam, a shortcut) shows no stderr: it goes into a log file in the storage folder too
+    run_log::start();
     App a;
     a.manifest = load_manifest();
     a.storage = find_storage(a.manifest.game_id);
+    if (a.storage.writable) {
+        const std::string logs = ps2::files::utf8(ps2::files::native(a.storage.config_dir) / "logs");
+        run_log::open(logs);
+#ifdef PS2_DIAGNOSTICS
+        // a diagnostics build records by itself, next to the logs (PS2_DIAG names another folder)
+        if (const char *diag = std::getenv("PS2_DIAG"); !diag || !*diag) {
+            const std::string where = ps2::files::utf8(ps2::files::native(logs) / "diag");
+#ifdef _WIN32
+            _putenv_s("PS2_DIAG", where.c_str());
+#else
+            setenv("PS2_DIAG", where.c_str(), 1);
+#endif
+        }
+#endif
+    }
     std::fprintf(stderr, "[app] %s (%s), %s storage: %s\n", a.manifest.title.c_str(), a.manifest.game_id.c_str(), a.storage.portable ? "portable" : "standard",
                  a.storage.config_dir.c_str());
     if (!a.storage.writable) a.notices.push_back(a.storage.error);

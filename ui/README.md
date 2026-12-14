@@ -48,6 +48,7 @@ line, the file dialog and drag and drop alike.
 |---|---|
 | `ps2run` or `ps2run --menu` | the main menu (UI builds); any other arguments start the game from the command line as before |
 | `ps2run --menu --widescreen` | the main menu with 16:9 on for this run, whatever the Widescreen setting says (the row is locked and says why); it stays on after returning to the main menu |
+| `ps2run --menu` with other arguments | the main menu all the same; arguments it does not know are ignored with a notice in the log (launchers add their own, Steam a lone `\` to some shortcuts) |
 | `ps2run --menu --play` | the main menu's own restart when a new internal resolution needs fresh graphics: it goes straight into the game with the chosen disc image |
 | `PS2_SCALE=1\|2\|3` | the internal resolution for this run, over the Graphics setting (the row is locked and says why) |
 | F2 | in the game: open or close the in-game menu (arrows, Enter, Esc; D-pad, A, B on a controller); the open menu pauses the game |
@@ -258,6 +259,13 @@ of the wrong type or out of range falls back to its default alone.
 The command line and the main menu use separate memory cards; nothing touches a card on its own.
 To continue with a card from command-line runs (`--memcard`), copy it into the memory card folder
 as `slot1.ps2` while the program is closed.
+
+**Log files.** Started with the main menu, the program also writes everything it prints on
+stderr (the libraries' messages included) into `logs/ps2run-<date>-<time>.log` in the
+configuration folder, one file per start (returning to the main menu starts a new one); the newest
+ten are kept. Output on the terminal stays as it was. A launcher such as Steam shows no terminal,
+so the log file is where to look after a problem. A diagnostics build (`PS2_DIAGNOSTICS=ON`)
+records its measurements into `logs/diag/` there by itself, unless `PS2_DIAG` names another folder.
 
 ## Cheats
 
