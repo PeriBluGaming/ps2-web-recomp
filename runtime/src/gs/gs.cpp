@@ -684,11 +684,50 @@ void vblank() {
 
 }
 
+namespace {
+
+std::vector<EffectRule> g_effect_rules;
+std::atomic<int> g_effect_level{0};
+
+// The rule a draw matches, or none; only asked for while an effect is turned down.
+const EffectRule *effect_rule(const State &s, std::uint32_t prim) {
+    const std::uint64_t mode = (s.prmodecont & 1u) ? s.prim : s.prmode;
+    const Context &x = s.ctx[(mode >> 9) & 1u];
+    const bool textured = (mode & 0x10u) != 0, blended = (mode & 0x40u) != 0;
+    const int fbp = static_cast<int>(x.frame & 0x1FFu), fbw = static_cast<int>((x.frame >> 16) & 0x3Fu);
+    const int tbp = static_cast<int>(x.tex0 & 0x3FFFu), tpsm = static_cast<int>((x.tex0 >> 20) & 0x3Fu), blend = static_cast<int>(x.alpha & 0xFFu);
+    for (const EffectRule &r : g_effect_rules) {
+        if ((r.prim >= 0 && r.prim != static_cast<int>(prim)) || (r.frame >= 0 && r.frame != fbp) || (r.frame_width >= 0 && r.frame_width != fbw)) continue;
+        if ((r.texture >= 0 || r.texture_format >= 0) && (!textured || (r.texture >= 0 && r.texture != tbp) || (r.texture_format >= 0 && r.texture_format != tpsm))) continue;
+        if (r.blend >= 0 && (!blended || r.blend != blend)) continue;
+        return &r;
+    }
+    return nullptr;
+}
+
+}
+
+void set_effect_rules(const std::vector<EffectRule> &rules) { g_effect_rules = rules; }
+void set_effect_level(int level) { g_effect_level.store(std::clamp(level, 0, 2), std::memory_order_relaxed); }
+
 void kick(bool draw) {
     State &s = g_state;
     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
     if (s.count < needed) return;
+    // a turned-down effect: half the FIX factor (when the blend uses it), or no draw at all
+    std::uint64_t *alpha = nullptr, kept_alpha = 0;
+    if (draw && !g_effect_rules.empty()) {
+        if (const int level = g_effect_level.load(std::memory_order_relaxed); level && effect_rule(s, prim)) {
+            if (level >= 2) draw = false;
+            else {
+                const std::uint64_t mode = (s.prmodecont & 1u) ? s.prim : s.prmode;
+                alpha = &s.ctx[(mode >> 9) & 1u].alpha;
+                kept_alpha = *alpha;
+                if (((kept_alpha >> 4) & 3u) == 2u) *alpha = (kept_alpha & ~(0xFFull << 32)) | (((kept_alpha >> 32) & 0xFFu) / 2u) << 32;
+            }
+        }
+    }
     if (draw) {
         if (cpu_raster()) raster::draw(s, s.queue, needed);
 #ifdef PS2_GPU
@@ -697,6 +736,7 @@ void kick(bool draw) {
         capture::prim(s, needed);
         ++g_primitives;
     }
+    if (alpha) *alpha = kept_alpha;
     switch (prim) {
     case 2:
         s.queue[0] = s.queue[1];

@@ -82,6 +82,8 @@ bool copy_frame(const DisplayRegs &regs, std::vector<std::uint32_t> &rgba, std::
 bool attach_window(int kind, void *display, std::uint64_t window, void *surface, const char *selector, std::uint32_t width, std::uint32_t height);
 void resize_window(std::uint32_t width, std::uint32_t height);
 void set_vsync(bool on);
+void set_effect_rules(const std::vector<EffectRule> &rules);
+void set_effect_level(int level);
 bool gpu_handles(void *&instance, void *&adapter, void *&device, void *&queue, std::uint32_t &surface_format, std::uint32_t &backend);
 void set_present_overlay(void (*overlay)(void *pass, std::uint32_t width, std::uint32_t height, void *user), void *user);
 bool present();

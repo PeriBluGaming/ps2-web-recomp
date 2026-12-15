@@ -8,6 +8,8 @@
 #endif
 #ifdef PS2_UI
 #include "app/app.hpp"
+#include "app/effects.hpp"
+#include "ps2/files.hpp"
 #include "app/manifest.hpp"
 #include "app/run_log.hpp"
 #include "ps2/disc_check.hpp"
@@ -18,6 +20,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -163,6 +166,20 @@ int main(int argc, char **argv) {
         if (report.result != ps2::disc_check::Result::ok)
             std::fprintf(stderr, "[disc] warning: %s\n", ps2::disc_check::describe(report, manifest.programs).c_str());
     }
+#ifdef PS2_TEST_HOOKS
+    // PS2_EFFECTS=<effects file>,<level 0 to 2>: a game's picture effects without the main menu (tests)
+    if (const char *spec = std::getenv("PS2_EFFECTS")) {
+        const std::string text = spec;
+        const auto comma = text.rfind(',');
+        std::ifstream in(ps2::files::native(text.substr(0, comma)), std::ios::binary);
+        const std::string file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const app::effects::Effects e = app::effects::parse(file, text.substr(0, comma));
+        for (const std::string &p : e.problems) std::fprintf(stderr, "[effects] left out: %s\n", p.c_str());
+        ps2::set_effect_rules(e.rules);
+        ps2::set_effect_level(comma == std::string::npos ? 0 : std::atoi(text.c_str() + comma + 1));
+        std::fprintf(stderr, "[effects] %s: %zu draws, level %d\n", e.name.c_str(), e.rules.size(), comma == std::string::npos ? 0 : std::atoi(text.c_str() + comma + 1));
+    }
+#endif
 #endif
     const auto emulate = [&]() -> int {
         std::uint32_t entry = 0;

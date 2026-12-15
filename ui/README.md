@@ -65,7 +65,7 @@ line, the file dialog and drag and drop alike.
 | `PS2_UI_TRACE=1` | *test:* print the input events the UI sees and what reaches the emulated pads |
 | `PS2_PAUSE_TEST=<run ms>,<pause ms>,<cycles>[,<first after ms>]` | *test:* pause and resume by itself (also without the UI) |
 | `PS2_AUDIO_RECORD=<file>` | *test:* write what goes to the audio device as raw 48 kHz stereo 16-bit |
-| `PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>` | *test:* press Play after `<menu ms>`, return to the main menu after `<game ms>` in the game, `<cycles>` times, then quit; `PS2_MENU_TEST_CHOOSE=<path>` chooses a disc image first; `PS2_MENU_TEST_SET="render_scale=2 widescreen=1 volume=50 mute=0 fullscreen=0 vsync=1"` changes settings at the start as the menu rows do. A refused start quits |
+| `PS2_MENU_TEST=<menu ms>,<game ms>,<cycles>` | *test:* press Play after `<menu ms>`, return to the main menu after `<game ms>` in the game, `<cycles>` times, then quit; `PS2_MENU_TEST_CHOOSE=<path>` chooses a disc image first; `PS2_MENU_TEST_SET="render_scale=2 widescreen=1 volume=50 mute=0 fullscreen=0 vsync=1 effects=2"` changes settings at the start as the menu rows do. A refused start quits |
 
 While the UI takes the keyboard (the menu is open, a text field is active) or the controllers
 (the menu is open), the game sees them released. A key or button the UI took, or one pressed while
@@ -113,6 +113,7 @@ Both menus show the same rows; every change is saved at once in `config.json`.
 | Graphics: Widescreen (16:9) | on, off | when the game starts (it reads the console's aspect setting at boot); in the game, after returning to the main menu |
 | Graphics: Fullscreen | on, off | at once; F11 does the same, and the row follows it |
 | Graphics: VSync | on, off (default) | from the next frame: the window waits for the display's refresh (FIFO) instead of showing frames at once. No tearing, a little more latency; the game keeps its own 50 or 60 frames per second, so on a display of another rate frames are shown unevenly (a variable refresh display avoids that) |
+| Graphics: the game's effects (named by its effects file, e.g. "Light effects") | Original (default), Reduced, Off | from the next draw. Only with an effects file for the game (below); without one the row is locked and says so |
 | Audio: Volume | 0 to 100 % in steps of 5 | at once, on a squared curve (50 % is a quarter of the level), so the steps sound even |
 | Audio: Mute | on, off | at once |
 | Audio: Output device | System default, or one of the devices connected when the menu was made | at once; what is still queued plays on the new device. A saved device that is missing at start is listed as "(not connected)" and the default plays instead |
@@ -123,6 +124,27 @@ shown but locked, and says where the value came from. A game started from the co
 same rows in its in-game menu: volume, mute and fullscreen work for that run, nothing is saved, and
 resolution and widescreen are locked to what the command line chose. At 100 % and not muted, the
 sound reaches the device unchanged.
+
+### Picture effects
+
+Some games lay effects over the finished picture: a glow, rays of light, a haze. A port can let the
+player turn such an effect down with an effects file in an `effects` folder next to the program,
+named like a patch file (`<serial>_<CRC>.ini`). The file names the effect for the menu row and
+lists the GS draws that make it; "Reduced" draws them with half their FIX blend factor, "Off"
+leaves them out, "Original" draws everything as the game asks (and is the default). The game's
+code and memory stay untouched. The format is described in `host/app/effects.hpp`:
+
+```ini
+name=Light effects
+description=The glow and rays of light the game lays over the picture.
+draw=sprite frame=50 texture=1400 format=CT16S blend=68
+```
+
+A draw line matches by the fields it names (primitive, `frame` FBP, `width` FBW, `texture` TBP0,
+`format` PSM, `blend` ALPHA's low byte; numbers in hexadecimal). The draws of an effect can be
+found by recording a frame with `PS2_CAPTURE` and looking at `draws.tsv` (`scripts/capture_view.py`).
+Lines that are not understood are left out and listed in the log (`[effects]`). For tests,
+`PS2_EFFECTS=<file>,<level>` applies a file without the main menu (build option `PS2_TEST_HOOKS`).
 
 ## Controls
 

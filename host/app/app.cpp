@@ -1,6 +1,7 @@
 #include "app.hpp"
 
 #include "config.hpp"
+#include "effects.hpp"
 #include "manifest.hpp"
 #include "mods.hpp"
 #include "paths.hpp"
@@ -116,6 +117,7 @@ ps2ui::Settings current_settings(const App &a) {
     s.volume = a.config.volume;
     s.mute = a.config.mute;
     s.vsync = a.config.vsync;
+    s.effects = a.config.effects;
     s.audio_device = a.config.audio_device;
     s.menu_dim = a.config.menu_dim;
     s.menu_opacity = a.config.menu_opacity;
@@ -154,6 +156,8 @@ void change_settings(App &a, const ps2ui::Settings &s) {
     a.config.mute = s.mute;
     a.config.vsync = s.vsync;
     ps2::set_vsync(s.vsync);
+    a.config.effects = s.effects;
+    ps2::set_effect_level(s.effects);
     a.config.audio_device = s.audio_device;
     set_audio_device(s.audio_device);
     a.config.menu_dim = s.menu_dim;
@@ -301,6 +305,21 @@ void apply_mods(const App &a) {
         }
     if (on) std::fprintf(stderr, "[mods] %zu mods on, %zu patches\n", on, patches.size());
     ps2::g_options.patches.insert(ps2::g_options.patches.end(), patches.begin(), patches.end());
+}
+
+std::string effects_folder() { return ps2::files::utf8(ps2::files::native(executable_dir()) / "effects"); }
+
+// The game's picture effects (an effects file next to the program, host/app/effects.hpp): the
+// draws that make them follow the Graphics menu's choice from the first frame.
+void start_effects(App &a) {
+    std::uint32_t crc = 0;
+    if (a.report.result == dc::Result::ok && !a.report.executable.empty()) crc = mods::program_crc(a.report.executable);
+    const effects::Effects e = effects::find(effects_folder(), a.manifest.game_id, crc);
+    for (const std::string &p : e.problems) std::fprintf(stderr, "[effects] left out: %s\n", p.c_str());
+    if (e.name.empty()) return;
+    ps2::set_effect_rules(e.rules);
+    ps2::set_effect_level(a.config.effects);
+    std::fprintf(stderr, "[effects] %s: %zu draws, %s\n", e.name.c_str(), e.rules.size(), a.config.effects == 2 ? "off" : a.config.effects == 1 ? "reduced" : "original");
 }
 
 std::string cheats_folder(const App &a) { return ps2::files::utf8(ps2::files::native(a.storage.config_dir) / "cheats"); }
@@ -489,6 +508,10 @@ int run_main_menu(const MenuArgs &args) {
         host.audio_devices = audio_devices();
         host.scale_lock = scale_lock;
         host.widescreen_lock = widescreen_lock;
+        // the row's name before a disc is chosen: the file's game id is enough for that
+        const effects::Effects e = effects::find(effects_folder(), a.manifest.game_id, 0);
+        host.effects_name = e.name;
+        host.effects_description = e.description;
         ps2ui::set_settings_host(std::move(host));
         // the Controls pages change the window's bindings; each change is saved
         set_ui_input_host([self] {
@@ -545,11 +568,12 @@ int run_main_menu(const MenuArgs &args) {
             else if (name == "volume") s.volume = value;
             else if (name == "mute") s.mute = value != 0;
             else if (name == "vsync") s.vsync = value != 0;
+            else if (name == "effects") s.effects = value;
             else std::fprintf(stderr, "[app] PS2_MENU_TEST_SET: unknown setting %s\n", name.c_str());
         }
         change_settings(a, s);
-        std::fprintf(stderr, "[app] menu test: settings scale %d widescreen %d fullscreen %d volume %d mute %d vsync %d\n", a.config.render_scale,
-                     a.config.widescreen ? 1 : 0, window_state().fullscreen ? 1 : 0, a.config.volume, a.config.mute ? 1 : 0, a.config.vsync ? 1 : 0);
+        std::fprintf(stderr, "[app] menu test: settings scale %d widescreen %d fullscreen %d volume %d mute %d vsync %d effects %d\n", a.config.render_scale,
+                     a.config.widescreen ? 1 : 0, window_state().fullscreen ? 1 : 0, a.config.volume, a.config.mute ? 1 : 0, a.config.vsync ? 1 : 0, a.config.effects);
     }
 #endif
     // --play: the restart that applied a new resolution goes straight on into the game
@@ -615,6 +639,7 @@ int run_main_menu(const MenuArgs &args) {
     ps2::g_options.background_disc = !ps2::g_options.max_frames;
     apply_mods(a);
     start_cheats(a);
+    start_effects(a);
     start_save_states(a);
     ps2ui::hide_main_menu();
     set_window_title(a.manifest.title);

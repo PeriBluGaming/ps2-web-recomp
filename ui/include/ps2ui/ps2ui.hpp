@@ -55,6 +55,7 @@ struct Settings {
     bool widescreen = false;  // the game takes it when it starts
     bool fullscreen = false;
     bool vsync = false;
+    int effects = 0;          // the game's picture effects: 0 original, 1 reduced, 2 off
     int volume = 100;         // percent
     bool mute = false;
     std::string audio_device;  // by name; empty: the system's default
@@ -72,6 +73,9 @@ struct SettingsHost {
     // not empty: the value was set elsewhere for this run (command line, environment); the row
     // shows this text and cannot be changed
     std::string scale_lock, widescreen_lock;
+    // the game's picture effects that can be turned down (an effects file): the row's name and
+    // what it says; an empty name: the game has none and the row cannot be changed
+    std::string effects_name, effects_description;
 };
 
 // The Controls pages: one row per control, in the order given here. The rows are the host's

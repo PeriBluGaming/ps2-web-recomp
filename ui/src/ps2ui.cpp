@@ -42,6 +42,7 @@ constexpr const char *kFullscreen = "settings.fullscreen";
 constexpr const char *kVolume = "settings.volume";
 constexpr const char *kMute = "settings.mute";
 constexpr const char *kVsync = "settings.vsync";
+constexpr const char *kEffects = "settings.effects";
 constexpr const char *kAudioDevice = "settings.audio_device";
 constexpr const char *kMenuTheme = "settings.menu_theme";
 constexpr const char *kDeadLeft = "settings.deadzone_left";
@@ -106,7 +107,7 @@ struct State {
     std::string entered_path;
     // the settings rows of both menus
     SettingsHost host;
-    char scale_desc[384] = "", widescreen_desc[384] = "";
+    char scale_desc[384] = "", widescreen_desc[384] = "", effects_label[96] = "", effects_desc[384] = "";
     // the output device row's choices (the first is the default) and the names they stand for
     std::vector<std::string> device_labels{"System default"}, device_names{""};
     std::vector<const char *> device_choices;
@@ -442,13 +443,14 @@ void load_fonts(float s) {
 
 bool is_setting(const char *key) {
     return !std::strcmp(key, kScale) || !std::strcmp(key, kWidescreen) || !std::strcmp(key, kFullscreen) || !std::strcmp(key, kVolume) ||
-           !std::strcmp(key, kMute) || !std::strcmp(key, kVsync) || !std::strcmp(key, kAudioDevice) || !std::strcmp(key, kMenuTheme) || !std::strcmp(key, kDeadLeft) || !std::strcmp(key, kDeadRight) || !std::strcmp(key, kRumble);
+           !std::strcmp(key, kMute) || !std::strcmp(key, kVsync) || !std::strcmp(key, kEffects) || !std::strcmp(key, kAudioDevice) || !std::strcmp(key, kMenuTheme) || !std::strcmp(key, kDeadLeft) || !std::strcmp(key, kDeadRight) || !std::strcmp(key, kRumble);
 }
 
 bool setting_enabled(const char *key) {
     if (!g.host.get || !g.host.set) return false;
     if (!std::strcmp(key, kScale)) return g.host.scale_lock.empty();
     if (!std::strcmp(key, kWidescreen)) return g.host.widescreen_lock.empty();
+    if (!std::strcmp(key, kEffects)) return !g.host.effects_name.empty();
     return true;
 }
 
@@ -462,6 +464,7 @@ bool settings_get(void *, const char *key, int *out) {
     else if (!std::strcmp(key, kVolume)) *out = s.volume;
     else if (!std::strcmp(key, kMute)) *out = s.mute;
     else if (!std::strcmp(key, kVsync)) *out = s.vsync;
+    else if (!std::strcmp(key, kEffects)) *out = s.effects;
     else if (!std::strcmp(key, kMenuTheme)) {
         const auto it = std::find(g.theme_names.begin(), g.theme_names.end(), s.menu_theme);
         *out = it == g.theme_names.end() ? 0 : static_cast<int>(it - g.theme_names.begin());
@@ -489,6 +492,7 @@ bool settings_set(void *, const char *key, int value) {
     else if (!std::strcmp(key, kVolume)) s.volume = std::clamp(value, 0, 100);
     else if (!std::strcmp(key, kMute)) s.mute = value != 0;
     else if (!std::strcmp(key, kVsync)) s.vsync = value != 0;
+    else if (!std::strcmp(key, kEffects)) s.effects = std::clamp(value, 0, 2);
     else if (!std::strcmp(key, kMenuTheme)) s.menu_theme = g.theme_names[static_cast<std::size_t>(std::clamp(value, 0, static_cast<int>(g.theme_names.size()) - 1))];
     else if (!std::strcmp(key, kAudioDevice)) s.audio_device = g.device_names[static_cast<std::size_t>(std::clamp(value, 0, static_cast<int>(g.device_names.size()) - 1))];
     else if (!std::strcmp(key, kDeadLeft)) s.deadzone_left = std::clamp(value, 0, 50);
@@ -513,6 +517,10 @@ void refresh_settings_text() {
     if (!g.host.widescreen_lock.empty()) wide = g.host.widescreen_lock.c_str();
     else if (!g.main_visible && s.widescreen != ps2::g_options.widescreen) wide = "Takes effect after you return to the main menu.";
     std::snprintf(g.widescreen_desc, sizeof g.widescreen_desc, "%s", wide);
+    std::snprintf(g.effects_label, sizeof g.effects_label, "%s", g.host.effects_name.empty() ? "Picture effects" : g.host.effects_name.c_str());
+    const std::string effects = g.host.effects_name.empty() ? std::string("This game has no effects to change.")
+                                                            : g.host.effects_description + (g.host.effects_description.empty() ? "" : " ") + "Original is how the game looks; Reduced halves them.";
+    std::snprintf(g.effects_desc, sizeof g.effects_desc, "%s", effects.c_str());
 }
 
 // The settings rows, for either menu.
@@ -527,27 +535,31 @@ void settings_rows(recomp::Row *rows) {
     rows[1] = {kWidescreen, "Graphics", "Widescreen (16:9)", g.widescreen_desc, recomp::RowKind::toggle};
     rows[2] = {kFullscreen, "Graphics", "Fullscreen", "Fill the screen. F11 switches it too.", recomp::RowKind::toggle};
     rows[3] = {kVsync, "Graphics", "VSync", "Wait for the display's refresh: no tearing, a little more delay.", recomp::RowKind::toggle};
-    rows[4] = {kVolume, "Audio", "Volume", "How loud the game is.", recomp::RowKind::number};
-    rows[4].maximum = 100;
-    rows[4].step = 5;
-    rows[5] = {kMute, "Audio", "Mute", "Silence the game.", recomp::RowKind::toggle};
+    static const char *const effects_choices[] = {"Original", "Reduced", "Off"};
+    rows[4] = {kEffects, "Graphics", g.effects_label, g.effects_desc, recomp::RowKind::choice};
+    rows[4].choices = effects_choices;
+    rows[4].choice_count = 3;
+    rows[5] = {kVolume, "Audio", "Volume", "How loud the game is.", recomp::RowKind::number};
+    rows[5].maximum = 100;
+    rows[5].step = 5;
+    rows[6] = {kMute, "Audio", "Mute", "Silence the game.", recomp::RowKind::toggle};
     // made once per list: a menu made earlier still points at them
     if (g.device_choices.size() != g.device_labels.size())
         for (const std::string &label : g.device_labels) g.device_choices.push_back(label.c_str());
-    rows[6] = {kAudioDevice, "Audio", "Output device", "Where the sound plays. Switches at once.", recomp::RowKind::choice};
-    rows[6].choices = g.device_choices.data();
-    rows[6].choice_count = g.device_choices.size();
+    rows[7] = {kAudioDevice, "Audio", "Output device", "Where the sound plays. Switches at once.", recomp::RowKind::choice};
+    rows[7].choices = g.device_choices.data();
+    rows[7].choice_count = g.device_choices.size();
     if (g.theme_choices.empty()) {
         g.theme_names = {""};
         g.theme_labels = {"Game"};
         for (const theme::Choice &c : theme::choices()) g.theme_names.push_back(c.name), g.theme_labels.push_back(c.label);
         for (const std::string &label : g.theme_labels) g.theme_choices.push_back(label.c_str());
     }
-    rows[7] = {kMenuTheme, "Graphics", "Menu theme", "The menus' colours: the game's own, or a console's.", recomp::RowKind::choice};
-    rows[7].choices = g.theme_choices.data();
-    rows[7].choice_count = g.theme_choices.size();
+    rows[8] = {kMenuTheme, "Graphics", "Menu theme", "The menus' colours: the game's own, or a console's.", recomp::RowKind::choice};
+    rows[8].choices = g.theme_choices.data();
+    rows[8].choice_count = g.theme_choices.size();
 }
-constexpr std::size_t kSettingsRows = 8;
+constexpr std::size_t kSettingsRows = 9;
 
 recomp::Menu *current_menu() { return g.main_visible ? g.main_menu : g.game_menu; }
 

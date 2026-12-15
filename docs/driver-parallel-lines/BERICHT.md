@@ -638,6 +638,23 @@ den Läufen mit Ton zuvor (960 Samples pro Bild erzeugt und an das Gerät überg
 jetzt den Tontreiber, das Gerät und das Format (`[window] audio: driver …`), damit sich so ein
 Fall künftig einordnen lässt.
 
+## Lichteffekte abschwächen (15.12.2026)
+
+Über dem Bild liegt eine Lichtschicht des Spiels. Der Mitschnitt aller GS-Zeichenbefehle eines Bildes
+(`PS2_CAPTURE`) zeigt ihren Aufbau:
+- Das Spiel zeichnet Lichtschächte (über 2000 additive Dreiecke) und helle Bildteile in einen
+  Hilfspuffer bei 0x1400, zeichnet ihn dort weich und addiert ihn mit einem Sprite auf das Bild
+  (Puffer 0x50, gelesen als CT16S, Blend `(Cs − 0) · FIX + Cd`).
+- Ein kleinerer Glow entsteht aus verkleinerten Kopien bei 0x3320 und wird ebenso addiert.
+- Davon unabhängig ist der Tiefen-Dunst (Tiefenpuffer als T8H gelesen); er bleibt unverändert.
+
+Im Grafikmenü schaltet „Light effects“ zwischen Original (Standard), Reduced und Off. Reduced
+halbiert den FIX-Faktor dieser beiden Sprites, Off lässt sie weg. Die Regeln stehen als kleine
+Datei im Driver-Repo (`effects/SLES-54027_D720770D.ini`); Code und Speicher des Spiels bleiben
+unangetastet. In der Stadt-Szene sinkt die mittlere Helligkeit von 85,6 auf 76,5 (Reduced) bzw.
+69,7 (Off). Im 12000-Bilder-Lauf mit Off bleibt die Spiellogik gleich (gleiche Zyklen); Intro und
+Menüs sind bitgleich, nur Szenen mit Lichtschicht ändern sich.
+
 ## Offene Punkte
 
 - Cheats: ob das Spielerobjekt in späteren Missionen an derselben Stelle liegt, ist offen (der Cheat schreibt sonst nichts). Weitere Cheats (unzerstörbares Auto, Geld) folgen.

@@ -8,7 +8,7 @@
 //     "disc": { "path": "<disc image the player chose>" },
 //     "memcards": { "slot1": "slot1.ps2" },
 //     "window": { "width": 1280, "height": 720, "fullscreen": false },
-//     "graphics": { "render_scale": 2, "widescreen": true, "vsync": false },
+//     "graphics": { "render_scale": 2, "widescreen": true, "vsync": false, "effects": "original" },
 //     "audio": { "volume": 100, "mute": false, "device": "" },
 //     "menu": { "dim": 60, "opacity": 100, "theme": "" },
 //     "input": { "keyboard": { "cross": ["Z"], ... }, "controller": { "cross": "a", ... },
@@ -45,6 +45,7 @@ struct Config {
     int render_scale = 1;   // internal resolution of the GPU renderer, 1 to kMaxRenderScale
     bool widescreen = false;
     bool vsync = false;
+    int effects = 0;        // the game's picture effects (host/app/effects.hpp): 0 original, 1 reduced, 2 off
     int volume = 100;       // percent
     bool mute = false;
     std::string audio_device;  // the output device's name; empty: the system's default

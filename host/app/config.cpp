@@ -85,6 +85,13 @@ void read_values(const nlohmann::json &doc, Config &c, ConfigLoad &r) {
         number(*graphics, "graphics", "render_scale", 1, kMaxRenderScale, c.render_scale);
         flag(*graphics, "graphics", "widescreen", c.widescreen);
         flag(*graphics, "graphics", "vsync", c.vsync);
+        if (const auto it = graphics->find("effects"); it != graphics->end()) {
+            const std::string level = it->is_string() ? it->get<std::string>() : std::string();
+            if (level == "original") c.effects = 0;
+            else if (level == "reduced") c.effects = 1;
+            else if (level == "off") c.effects = 2;
+            else r.defaulted.push_back("graphics.effects");
+        }
     }
     if (const nlohmann::json *audio = object("audio")) {
         number(*audio, "audio", "volume", 0, 100, c.volume);
@@ -247,6 +254,7 @@ bool save_config(const std::string &file, const std::string &game_id, Config &c,
     doc["audio"]["mute"] = c.mute;
     doc["audio"]["device"] = c.audio_device;
     doc["graphics"]["vsync"] = c.vsync;
+    doc["graphics"]["effects"] = c.effects == 2 ? "off" : c.effects == 1 ? "reduced" : "original";
     doc["menu"]["dim"] = c.menu_dim;
     doc["menu"]["opacity"] = c.menu_opacity;
     doc["menu"]["theme"] = c.menu_theme;

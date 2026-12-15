@@ -217,6 +217,21 @@ void set_patch_groups(std::uint64_t on);
 // game rewrites). Writing there changes memory, not the translated code: a patch of such a word
 // needs a new translation to take effect.
 bool translated_address(std::uint32_t address);
+// Picture effects a port lets the player turn down (a game's effects file, host/app/effects.hpp):
+// a GS draw that matches a rule is drawn with half its FIX blend factor at level 1 and left out
+// at level 2; level 0 draws everything as the game asks. A field of -1 matches any value.
+struct EffectRule {
+    int prim = -1;            // PRIM's type, 0 to 7 (6: sprite)
+    int frame = -1;           // FRAME's FBP
+    int frame_width = -1;     // FRAME's FBW
+    int texture = -1;         // TEX0's TBP0 (the draw must be textured)
+    int texture_format = -1;  // TEX0's PSM (the draw must be textured)
+    int blend = -1;           // ALPHA's low byte: A, B, C and D (the draw must blend)
+};
+// Before the game starts.
+void set_effect_rules(const std::vector<EffectRule> &rules);
+// Any thread; the next draw follows it.
+void set_effect_level(int level);
 double gpu_busy_ms();
 void browser_yield();
 std::uint64_t frames_run();

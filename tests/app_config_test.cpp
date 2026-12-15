@@ -1,4 +1,5 @@
 #include "app/config.hpp"
+#include "app/effects.hpp"
 #include "app/manifest.hpp"
 #include "app/mods.hpp"
 #include "app/paths.hpp"
@@ -359,6 +360,26 @@ int main() {
         check(s.portable && !s.writable && s.error.find("Portable mode") != std::string::npos, "an unwritable portable folder is explained");
         fs::remove(files::native(userdata), ec);
         fs::remove(files::native(marker), ec);
+    }
+
+    // picture effects: the file's rules and the configuration's level
+    {
+        const app::effects::Effects e = app::effects::parse("; comment\nname=Light effects\ndescription=Glow.\n"
+                                                            "draw=sprite frame=50 texture=1400 format=CT16S blend=68\n"
+                                                            "draw=triangle width=a\ndraw=sprite colour=1\nsize=3\n", "x.ini");
+        check(e.name == "Light effects" && e.description == "Glow." && e.rules.size() == 2, "an effects file is read");
+        const ps2::EffectRule &r = e.rules[0];
+        check(r.prim == 6 && r.frame == 0x50 && r.frame_width == -1 && r.texture == 0x1400 && r.texture_format == 0x0A && r.blend == 0x68, "with every field");
+        check(e.rules[1].prim == 3 && e.rules[1].frame_width == 10 && e.rules[1].frame == -1, "and the fields a line leaves out match anything");
+        check(e.problems.size() == 2, "lines not understood are left out and listed");
+        check(app::effects::parse("name=Nothing\n", "y.ini").name.empty(), "a file without draws gives no effects");
+        const std::string efile = dir + "/effects.json";
+        app::Config ec;
+        ec.effects = 1;
+        check(app::save_config(efile, id, ec, error), "the effects level is saved");
+        app::Config again;
+        app::load_config(efile, id, again);
+        check(again.effects == 1 && read_text(efile).find("\"effects\": \"reduced\"") != std::string::npos, "as a word, and read again");
     }
 
     remove_tree(base);

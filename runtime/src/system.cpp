@@ -677,6 +677,8 @@ bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::
 bool attach_window(const WindowTarget &t) { return gs::attach_window(static_cast<int>(t.kind), t.display, t.window, t.surface, t.selector, t.width, t.height); }
 void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }
 void set_vsync(bool on) { gs::set_vsync(on); }
+void set_effect_rules(const std::vector<EffectRule> &rules) { gs::set_effect_rules(rules); }
+void set_effect_level(int level) { gs::set_effect_level(level); }
 bool gpu_handles(GpuHandles &out) { return gs::gpu_handles(out.instance, out.adapter, out.device, out.queue, out.surface_format, out.backend); }
 void set_present_overlay(PresentOverlay overlay, void *user) { gs::set_present_overlay(overlay, user); }
 bool present_frame() { return gs::present(); }
