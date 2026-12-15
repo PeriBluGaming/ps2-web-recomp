@@ -253,6 +253,33 @@ int main() {
                 check(!m.code, "a condition only reads: it does not make a cheat a code mod");
             }
         }
+        {
+            // pointer writes (6 and its second line), restore=, and what is left out of them
+            const std::string ptr = "[Felony]\n"
+                                    "restore=on\n"
+                                    "patch=1,EE,6045626C,extended,00000000\n"
+                                    "description=between the two lines\n"
+                                    "patch=1,EE,00020001,extended,0000001C\n"
+                                    "patch=1,EE,60400000,extended,000001FF\n"
+                                    "patch=1,EE,00000001,extended,00000010\n"
+                                    "patch=1,EE,60400000,extended,00000001\n"
+                                    "patch=1,EE,00020002,extended,00000010\n"
+                                    "patch=1,EE,60400000,extended,00000001\n"
+                                    "[Plain]\n"
+                                    "patch=1,EE,00400000,extended,00000001\n";
+            const std::vector<mods::Mod> c = mods::parse(ptr, "ptr.pnach");
+            check(c.size() == 2 && c[0].patches.size() == 2 && c[0].skipped.size() == 2, "pointer codes are read, two deep and unfinished ones left out");
+            if (c.size() == 2 && c[0].patches.size() == 2) {
+                const auto &q = c[0].patches;
+                check(q[0].pointer == 1 && q[0].bytes == 4 && q[0].address == 0x0045626C && q[0].offset == 0x1C && q[0].value == 0 &&
+                          q[1].pointer == 1 && q[1].bytes == 1 && q[1].address == 0x00400000 && q[1].offset == 0x10 && q[1].value == 0xFF,
+                      "pointer codes: size, pointer, offset and value");
+                check(q[0].restore == 1 && c[1].patches.size() == 1 && c[1].patches[0].restore == 0, "restore= marks its own section's writes");
+                mods::Mod m = c[0];
+                mods::classify(m, [](std::uint32_t a) { return a >= 0x00400000 && a < 0x00400020; });
+                check(!m.code, "a pointer write goes into data: it does not make a cheat a code mod");
+            }
+        }
         std::string why;
         check(mods::made_for("SLES-54027_1A2B3C4D.pnach", "SLES-54027", 0x1A2B3C4D, why) && mods::made_for("1a2b3c4d.pnach", "SLES-54027", 0x1A2B3C4D, why) &&
                   mods::made_for("my_mod.pnach", "SLES-54027", 0x1A2B3C4D, why) && mods::made_for("SLES-54027_1A2B3C4D.pnach", "SLES-54027", 0, why),

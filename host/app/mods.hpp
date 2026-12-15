@@ -26,6 +26,7 @@ struct Mod {
     std::string file;         // the file's path
     bool player = false;      // from the player's folder
     bool code = false;        // changes translated code (see above)
+    bool restore = false;     // "restore=on": switched off, its writes put back what they found
     std::vector<ps2::Patch> patches;
     std::vector<std::string> skipped;  // lines left out, for a person ("line 12: IOP patch")
 };

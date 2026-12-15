@@ -166,27 +166,72 @@ void time_frames() {
 
 std::atomic<std::uint64_t> g_patch_groups{0};
 
+// what a patch with `restore` found where it wrote, to put back when its group goes off
+struct Restore {
+    bool have = false;
+    std::uint32_t at = 0;
+    std::uint64_t value = 0;
+};
+std::vector<Restore> g_restores;
+
+void write_patch(std::uint32_t at, unsigned bytes, std::uint64_t value) {
+    switch (bytes) {
+    case 1: st8(at, static_cast<std::uint8_t>(value)); break;
+    case 2: st16(at, static_cast<std::uint16_t>(value)); break;
+    case 4: st32(at, static_cast<std::uint32_t>(value)); break;
+    default: st64(at, value); break;
+    }
+}
+
+std::uint64_t read_patch(std::uint32_t at, unsigned bytes) {
+    switch (bytes) {
+    case 1: return ld8(at);
+    case 2: return ld16(at);
+    case 4: return ld32(at);
+    default: return ld64(at);
+    }
+}
+
+// where a patch writes; false for a pointer that does not point into main memory just now
+bool patch_target(const Patch &p, std::uint32_t &at) {
+    if (!p.pointer) {
+        at = p.address;
+        return true;
+    }
+    const std::uint32_t base = ld32(p.address & ~3u) & 0x1FFFFFFFu;
+    if (base == 0 || base >= kRamSize) return false;
+    at = base + p.offset;
+    return at < kRamSize && at % p.bytes == 0;
+}
+
 void apply_patches(bool boot) {
     const std::uint64_t groups = g_patch_groups.load(std::memory_order_relaxed);
+    const std::vector<Patch> &patches = g_options.patches;
+    if (g_restores.size() != patches.size()) g_restores.assign(patches.size(), Restore{});
     std::size_t skip = 0;  // patches a condition that did not hold leaves out
-    for (const Patch &p : g_options.patches) {
+    for (std::size_t k = 0; k < patches.size(); ++k) {
+        const Patch &p = patches[k];
         if (skip) {
             --skip;
             continue;
         }
         if (boot ? p.place == 1 : p.place == 0) continue;
-        if (p.group && !(groups >> (p.group - 1) & 1)) continue;
+        if (p.group && !(groups >> (p.group - 1) & 1)) {
+            if (Restore &r = g_restores[k]; r.have) {
+                write_patch(r.at, p.bytes, r.value);
+                r.have = false;
+            }
+            continue;
+        }
         if (p.test) {
             const bool equal = ld16(p.address) == static_cast<std::uint16_t>(p.value);
             if (equal != (p.test == 1)) skip = p.bytes;
             continue;
         }
-        switch (p.bytes) {
-        case 1: st8(p.address, static_cast<std::uint8_t>(p.value)); break;
-        case 2: st16(p.address, static_cast<std::uint16_t>(p.value)); break;
-        case 4: st32(p.address, static_cast<std::uint32_t>(p.value)); break;
-        default: st64(p.address, p.value); break;
-        }
+        std::uint32_t at = 0;
+        if (!patch_target(p, at)) continue;
+        if (Restore &r = g_restores[k]; p.restore && p.group && !r.have) r = {true, at, read_patch(at, p.bytes)};
+        write_patch(at, p.bytes, p.value);
     }
 }
 

@@ -34,6 +34,13 @@ struct Patch {
     // `address` equals `value`, 2 it differs; when it does not hold, the next `bytes` patches of
     // the list are left out
     std::uint8_t test = 0;
+    // not 0: `address` holds a pointer (PCSX2's extended 6 code), and the write goes to where it
+    // points plus `offset`; while it does not point into main memory, nothing is written
+    std::uint8_t pointer = 0;
+    // not 0, in a group: when the group is switched off, the bytes the write found when the group
+    // was switched on are put back (a game's own switch a cheat turned on goes off again)
+    std::uint8_t restore = 0;
+    std::uint32_t offset = 0;
 };
 
 struct AxisPress {

@@ -9,6 +9,7 @@
 #ifdef PS2_UI
 #include "app/app.hpp"
 #include "app/effects.hpp"
+#include "app/mods.hpp"
 #include "ps2/files.hpp"
 #include "app/manifest.hpp"
 #include "app/run_log.hpp"
@@ -198,6 +199,43 @@ int main(int argc, char **argv) {
             for (ps2::AxisPress &p : ps2::g_options.axis_presses) p.frame += from;
         }
         if (run_frames) ps2::g_options.max_frames = ps2::frame_count() + run_frames;
+#if defined(PS2_UI) && defined(PS2_TEST_HOOKS)
+        // PS2_CHEATS=<patch file>[,<frames>]: every section of the file as a cheat switched on, and
+        // after <frames> (counted from the start or the snapshot) off again (tests)
+        if (const char *spec = std::getenv("PS2_CHEATS")) {
+            const std::string text = spec;
+            const auto comma = text.rfind(',');
+            const std::string path = comma == std::string::npos ? text : text.substr(0, comma);
+            std::ifstream in(ps2::files::native(path), std::ios::binary);
+            const std::string file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::uint64_t on = 0;
+            std::uint8_t group = 0;
+            for (const app::mods::Mod &m : app::mods::parse(file, path)) {
+                for (const std::string &why : m.skipped) std::fprintf(stderr, "[cheats] %s left out: %s\n", m.name.c_str(), why.c_str());
+                if (m.patches.empty() || group == 64) continue;
+                ++group;
+                for (ps2::Patch p : m.patches) {
+                    p.group = group;
+                    p.place = 1;  // every frame while on, as the in-game menu's cheats
+                    ps2::g_options.patches.push_back(p);
+                }
+                on |= 1ull << (group - 1);
+                std::fprintf(stderr, "[cheats] on: %s (%zu patches)\n", m.name.c_str(), m.patches.size());
+            }
+            ps2::set_patch_groups(on);
+            if (comma != std::string::npos) {
+                const std::uint64_t off_at = ps2::frame_count() + std::strtoull(text.c_str() + comma + 1, nullptr, 10);
+                auto previous = ps2::g_options.on_vblank;
+                ps2::g_options.on_vblank = [previous, off_at] {
+                    if (ps2::frame_count() == off_at) {
+                        ps2::set_patch_groups(0);
+                        std::fprintf(stderr, "[cheats] all off\n");
+                    }
+                    if (previous) previous();
+                };
+            }
+        }
+#endif
 #ifdef PS2_PROFILE
         const char *profile = std::getenv("PS2_PROFILE");
         const char *profile_from = std::getenv("PS2_PROFILE_FROM");

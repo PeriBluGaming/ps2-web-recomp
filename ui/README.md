@@ -238,7 +238,10 @@ Each `[section]` of a file is one mod with its own switch on the Mods page; patc
 first section are one more, named after the file's `gametitle=`. `author=` and `description=`
 (or `comment=`) lines are shown with it. The lines are read as `scripts/pnach.py` reads them: EE
 patches of the types `byte`, `short`, `word`, `double`, their big-endian forms and `extended` types
-0 to 2; other lines are left out and counted in the mod's description. A file named for another game
+0 to 2, the conditions D and E (equal and not equal) and the pointer writes 6 one pointer deep
+(`6aaaaaaa vvvvvvvv` and `000nbbbb oooooooo`: the word at `aaaaaaa` plus `oooooooo` gets the value; while
+that word does not point into main memory, nothing is written); other lines are left out and
+counted in the mod's description. A file named for another game
 or another version of the boot program (`<serial>_<CRC>.pnach`, the CRC as PCSX2 computes it) is
 left out and listed on the page.
 
@@ -299,10 +302,14 @@ is a cheat; patch lines before the first section make one named after the file. 
 with the name of one of the port's replaces it.
 
 A cheat's patches are written every frame while it is on, whatever place the file gives them; a
-cheat switched off leaves memory as the game keeps it from then on. All cheats are off when a game
+cheat switched off leaves memory as the game keeps it from then on. A section with `restore=on` is
+the exception: switched off, its writes put back what they found when it was switched on, so a
+game's own switch a cheat turns on goes off again with it. All cheats are off when a game
 starts, and the files are read then. A cheat that writes into translated code shows "Needs
 rebuild" and cannot be switched, like such a mod. Up to 64 cheats can be switched; the runtime
 keeps them as switchable patch groups (`ps2::Patch::group`, `ps2::set_patch_groups`).
+`PS2_CHEATS=<file>[,<frames>]` switches every section of a file on without the main menu and, with
+`<frames>`, off again after that many frames (build option `PS2_TEST_HOOKS`).
 
 ## Save states
 

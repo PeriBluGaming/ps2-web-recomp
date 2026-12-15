@@ -655,8 +655,42 @@ unangetastet. In der Stadt-Szene sinkt die mittlere Helligkeit von 85,6 auf 76,5
 69,7 (Off). Im 12000-Bilder-Lauf mit Off bleibt die Spiellogik gleich (gleiche Zyklen); Intro und
 Menüs sind bitgleich, nur Szenen mit Lichtschicht ändern sich.
 
+## Weitere Cheats (15.12.2026)
+
+Vier neue Cheats im Pausenmenü: **Indestructible car**, **Infinite ammo**, **Infinite money** und
+**No wanted level**. **Infinite health** wirkt jetzt überall: In einem Spielstand des Nutzers lag
+das Spielerobjekt bei `0x01ED7FB0` statt `0x01ED6750`, dort hätte der alte Cheat nichts getan.
+
+Gefunden durch RAM-Vergleiche von Zuständen (vor und nach einem Unfall, Spielstand gegen Mission)
+und durch Lesen des Spielcodes:
+
+| Cheat | Speicher | Wie gefunden |
+|---|---|---|
+| Indestructible car, Infinite ammo | Schalter der eingebauten Spiel-Cheats ROLLBAR (1) und GUNBELT (2): ein Byte pro Cheat im Profil (`0x006E0F10` + `0xBAA` + Nummer), Bit 0 freigeschaltet, Bit 1 an | Die Code-Tabelle (ROLLBAR, GUNBELT, ZOOMZOOM, IRONMAN, KEYSTONE, TOOLEDUP, GUNRANGE, CARSHOW) führt zur Funktion, die die Bits setzt; der Zeiger aufs Profil liegt bei `0x00456444`. GUNBELT füllt laut Code das Magazin nach; ROLLBAR lässt das Auto beim gleichen Unfall heil (kein Qualm) |
+| Infinite money | Ganzzahl im Profil bei `0x006E233C` | Wert 100 im Spielstand, 0 am Missionsanfang; geschrieben erscheint er im Pausenmenü |
+| No wanted level | Float (0 bis 1) im ersten Eintrag des Fahndungs-Managers, Zeiger bei `0x0045626C`, Offsets `0x1C` und `0x20` | Die Werkstatt-Anzeige „felony“ ruft eine Funktion des Managers auf, die den Wert dort liest; im Spielstand 0,65, passend zum Bogen der Anzeige |
+| Infinite health | Float im Spielerobjekt, Zeiger bei `0x0043DFF0`, Offset `0x6B0` | wie bisher, jetzt über den Zeiger |
+
+Dafür kann die Cheat-Engine zwei neue Dinge:
+- **Zeiger-Codes** (PCSX2 `extended` 6, eine Zeigerstufe). Sie lesen die Adresse jedes Bild neu und
+  schreiben nichts, solange der Zeiger nicht in den Hauptspeicher zeigt. In Menüs und
+  Zwischensequenzen sind beide Zeiger 0.
+- **`restore=on`** für einen Abschnitt: Beim Ausschalten setzt er zurück, was er beim Einschalten
+  vorfand. So geht ein eingeschalteter Spiel-Cheat mit dem Schalter wieder aus. Das Geld bleibt beim
+  Ausschalten, wie man es erwartet.
+
+Geprüft ohne Fenster über den Test-Hook `PS2_CHEATS` (Spielstand, Unfallfahrt über 640 Bilder):
+- **Alle Cheats an:** Gesundheit 100 statt 30, Fahndung 0, Schalter 3, Geld 999 999, das Auto
+  qualmt nicht.
+- **Nach 150 Bildern aus:** Die Spiel-Schalter stehen wieder auf 0.
+- **Polizeijagd der ersten Mission:** Eine laufende Verfolgung geht weiter, die Fahndungsanzeige
+  bleibt leer. Der Cheat verhindert Fahndung, beendet aber keine Jagd, die eine Mission startet.
+
+Regressionen: Driver 60/0 und WWR 55/0 mit gleichen Zyklen, ctest 8/10 (`app_config` mit Tests für
+Zeiger-Codes und `restore=`), Linux 9/10 mit 7390676414 Zyklen, Linux-Driver 8847417699 Zyklen.
+
 ## Offene Punkte
 
-- Cheats: ob das Spielerobjekt in späteren Missionen an derselben Stelle liegt, ist offen (der Cheat schreibt sonst nichts). Weitere Cheats (unzerstörbares Auto, Geld) folgen.
+- Cheats: Unendliche Munition ist nur im Code und nicht mit einer Waffe im Spiel geprüft. Ob die Profil-Adressen für Geld auch in der 2006er-Hälfte des Spiels gelten, ist offen.
 - Eine Mission erfolgreich abschließen, die Missionen danach und die Zwischensequenzen zwischen ihnen sind nicht geprüft; das geht nur im Spieltest. Scheitern und Neustart der ersten Fahrmission prüft der Missionstest (siehe oben).
 - 3× erreicht auf der RTX 2060 SUPER im Schnitt 49,3 fps, an dichten Stellen der Stadt 37–42 fps (siehe „Dreifache Auflösung“). Der größte Posten ist das Rastern selbst, vor allem das Abtasten der Texturen (etwa 8 ms von 19 ms). Für weitere Schritte wäre ein GPU-Profiler (z. B. Nsight Graphics) nötig, um Registerdruck und Auslastung der Shader zu sehen.

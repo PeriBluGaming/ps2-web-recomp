@@ -78,6 +78,17 @@ bool read_patch(const std::string &fields_text, ps2::Patch &p, std::string &why)
             p.value = type == 0xD ? value & 0xFFFFu : address & 0xFFFFu;
             return true;
         }
+        // a write through a pointer, "6aaaaaaa vvvvvvvv" and then "000nbbbb oooooooo": the word at
+        // aaaaaaa plus oooooooo gets vvvvvvvv, n 0 a byte, 1 a halfword, 2 a word; bbbb pointers
+        // deep, of which one is supported. The second line completes it (see parse).
+        if (type == 6) {
+            p.place = static_cast<std::uint8_t>(place);
+            p.pointer = 1;
+            p.bytes = 0;
+            p.address = static_cast<std::uint32_t>(address) & 0x0FFFFFFCu;
+            p.value = value & 0xFFFFFFFFu;
+            return true;
+        }
         if (type > 2) return why = "extended code type " + std::string(1, "0123456789ABCDEF"[type]) + " (not supported)", false;
         bytes = 1u << type;
         address &= 0x0FFFFFFFu;
@@ -99,6 +110,23 @@ bool read_patch(const std::string &fields_text, ps2::Patch &p, std::string &why)
     return true;
 }
 
+// The second line of a pointer write, "000nbbbb oooooooo"; false with `why` when it is left out.
+bool read_pointer_end(const std::string &fields_text, ps2::Patch &p, std::string &why) {
+    std::vector<std::string> f;
+    std::stringstream in(fields_text);
+    for (std::string field; std::getline(in, field, ',');) f.push_back(trim(field));
+    unsigned long long head = 0, offset = 0;
+    if (f.size() != 5 || lower(f[3]) != "extended" || !hex(f[2], head) || !hex(f[4], offset) || head > 0xFFFFFFFFu)
+        return why = "pointer code without its second line", false;
+    const unsigned size = static_cast<unsigned>(head >> 16) & 0xFu, depth = static_cast<unsigned>(head & 0xFFFFu);
+    if ((head >> 20) != 0 || size > 2) return why = "pointer code with an unknown size", false;
+    if (depth != 1) return why = "pointer code " + std::to_string(depth) + " pointers deep (only one is supported)", false;
+    p.bytes = static_cast<std::uint8_t>(1u << size);
+    if (p.bytes < 4) p.value &= (1ull << (8 * p.bytes)) - 1;
+    p.offset = static_cast<std::uint32_t>(offset);
+    return true;
+}
+
 std::string file_name_of(const std::filesystem::path &path) { return ps2::files::utf8(path.filename()); }
 
 }
@@ -109,6 +137,13 @@ std::vector<Mod> parse(const std::string &text, const std::string &file_name) {
     loose.id = file_name;
     std::string title;
     Mod *current = &loose;
+    // a pointer code whose second line has not come
+    const auto finish = [](Mod &m) {
+        if (!m.patches.empty() && m.patches.back().pointer && !m.patches.back().bytes) {
+            m.patches.pop_back();
+            m.skipped.push_back("pointer code without its second line");
+        }
+    };
     std::istringstream in(text);
     std::string raw;
     for (int number = 1; std::getline(in, raw); ++number) {
@@ -116,6 +151,7 @@ std::vector<Mod> parse(const std::string &text, const std::string &file_name) {
         const std::string line = trim(raw.substr(0, raw.find("//")));
         if (line.empty()) continue;
         if (line.front() == '[' && line.back() == ']') {
+            finish(*current);
             Mod m;
             m.name = trim(line.substr(1, line.size() - 2));
             m.id = file_name + "/" + m.name;
@@ -136,12 +172,29 @@ std::vector<Mod> parse(const std::string &text, const std::string &file_name) {
             current->description += (current->description.empty() ? "" : " ") + value;
             continue;
         }
+        if (key_value(line, "restore", value)) {
+            current->restore = lower(value) == "on" || value == "1";
+            continue;
+        }
         if (!key_value(line, "patch", value)) continue;  // gsaspectratio= and other settings PCSX2 knows
-        ps2::Patch p{};
         std::string why;
+        if (!current->patches.empty() && current->patches.back().pointer && !current->patches.back().bytes) {
+            if (!read_pointer_end(value, current->patches.back(), why)) {
+                current->patches.pop_back();
+                current->skipped.push_back("line " + std::to_string(number) + ": " + why);
+            }
+            continue;
+        }
+        ps2::Patch p{};
         if (read_patch(value, p, why)) current->patches.push_back(p);
         else current->skipped.push_back("line " + std::to_string(number) + ": " + why);
     }
+    finish(*current);
+    const auto mark = [](Mod &m) {
+        for (ps2::Patch &p : m.patches) p.restore = m.restore ? 1 : 0;
+    };
+    mark(loose);
+    for (Mod &m : mods) mark(m);
     // a section's own description stays; the file's loose patches are named after it
     if (!loose.patches.empty() || !loose.skipped.empty()) {
         loose.name = !title.empty() ? title : std::filesystem::path(file_name).stem().string();
@@ -154,7 +207,7 @@ std::vector<Mod> parse(const std::string &text, const std::string &file_name) {
 void classify(Mod &mod, const std::function<bool(std::uint32_t)> &is_code) {
     mod.code = false;
     for (const ps2::Patch &p : mod.patches)
-        for (std::uint32_t k = 0; !p.test && k < p.bytes && !mod.code; ++k)
+        for (std::uint32_t k = 0; !p.test && !p.pointer && k < p.bytes && !mod.code; ++k)
             if (is_code(p.address + k)) mod.code = true;
 }
 
