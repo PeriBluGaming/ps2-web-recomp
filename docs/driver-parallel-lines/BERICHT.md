@@ -629,8 +629,9 @@ Rechenzeit hinzukommt (≈ 12,6 + 12 ms ≈ 40 fps). Ein eigener Ausgabe-Thread 
 wgpu hält während des Wartens eine Sperre, an der jedes Abschicken von GPU-Arbeit aus einem
 anderen Thread ebenfalls warten müsste. Stattdessen erlaubt die Bildausgabe jetzt drei statt zwei
 Bilder in Arbeit, also vier Swapchain-Bilder statt drei. `PS2_FRAME_LATENCY=1…4` stellt das für
-Messungen ein; das Log nennt den Wert (`[gpu] up to 3 frames in flight`). Ob das auf dem Deck
-wirkt, zeigt der nächste Messlauf.
+Messungen ein; das Log nennt den Wert (`[gpu] up to 3 frames in flight`). Ergebnis auf dem Deck
+(Standardtakt): 50 fps, niedrigster Wert 48 fps. Das ist die volle PAL-Bildrate, vorher waren es
+39,5 fps.
 
 Ton: In zwei Deck-Läufen fehlte der Ton, obwohl die Diagnosedaten dieselben Werte zeigen wie in
 den Läufen mit Ton zuvor (960 Samples pro Bild erzeugt und an das Gerät übergeben). Das Log nennt
