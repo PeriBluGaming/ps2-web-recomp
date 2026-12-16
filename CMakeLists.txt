@@ -146,7 +146,37 @@ if(PS2_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
 endif()
 
-if(PS2_GENERATED)
+# A program without translated game code: the player's machine builds that code from the player's
+# own disc into a library (ps2prepare, recomp/prepare.cpp), which the program loads at start
+# (host/game_dll.cpp). Off by default; the usual build links the translated code in.
+option(PS2_GAME_DLL_HOST "Build ps2run without game code, loading it from a library built on the player's machine" OFF)
+if(PS2_GAME_DLL_HOST AND NOT EMSCRIPTEN)
+    add_executable(ps2prepare recomp/prepare.cpp)
+    target_include_directories(ps2prepare PRIVATE "${CMAKE_SOURCE_DIR}/third_party/json/single_include")
+    target_link_libraries(ps2prepare PRIVATE ps2runtime)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # the release runs on other distributions than the one it was built on: the C++ runtime is
+        # linked in, so only the C library comes from the system
+        # (ps2run gets the same where it is defined)
+        foreach(tool ps2prepare eerecomp vurecomp)
+            if(TARGET ${tool})
+                target_link_options(${tool} PRIVATE -static-libstdc++ -static-libgcc)
+            endif()
+        endforeach()
+    endif()
+    if(WIN32)
+        # the player's folders may have any name: UTF-8 as the process code page for the preparing
+        # program and the two recompilers it starts (clang and lld-link read wide command lines anyway)
+        foreach(tool ps2prepare eerecomp vurecomp)
+            if(TARGET ${tool})
+                target_sources(${tool} PRIVATE host/ps2run.manifest)
+            endif()
+        endforeach()
+    endif()
+endif()
+
+if(PS2_GENERATED OR PS2_GAME_DLL_HOST)
+  if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
     add_library(ps2game STATIC ${PS2_UNITS})
     target_include_directories(ps2game PRIVATE "${PS2_GENERATED}")
@@ -155,6 +185,7 @@ if(PS2_GENERATED)
     set(PS2_GAME_FLAGS "" CACHE STRING "Extra compiler flags for the translated game code, e.g. -O1 for a faster build")
     separate_arguments(PS2_GAME_FLAGS_LIST NATIVE_COMMAND "${PS2_GAME_FLAGS}")
     target_compile_options(ps2game PRIVATE ${PS2_GAME_FLAGS_LIST})
+  endif()
 
     if(EMSCRIPTEN)
         set(PS2_WEB_ELF "" CACHE FILEPATH "Game executable preloaded as /game/core.elf")
@@ -177,7 +208,24 @@ if(PS2_GENERATED)
     endif()
 
     add_executable(ps2run host/main.cpp)
-    target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
+    if(PS2_GAME_DLL_HOST)
+        target_sources(ps2run PRIVATE host/game_dll.cpp)
+        target_compile_definitions(ps2run PRIVATE PS2_GAME_DLL_HOST)
+        target_link_libraries(ps2run PRIVATE ps2runtime)
+        if(WIN32)
+            # the interface the game library imports; the linker also writes ps2run.lib for it
+            target_link_options(ps2run PRIVATE "LINKER:/DEF:${CMAKE_SOURCE_DIR}/gamedll/ps2host.def")
+        else()
+            # the interface the game library (game.so) uses: the linker script pulls these symbols
+            # out of the runtime even where the program itself does not call them, and the
+            # dynamic list exports them (the counterpart of ps2host.def)
+            target_link_options(ps2run PRIVATE "LINKER:--dynamic-list=${CMAKE_SOURCE_DIR}/gamedll/ps2host.dynlist"
+                                "${CMAKE_SOURCE_DIR}/gamedll/ps2host.ld" -static-libstdc++ -static-libgcc)
+            target_link_libraries(ps2run PRIVATE dl)
+        endif()
+    else()
+        target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
+    endif()
     if(PS2_DIAGNOSTICS)
         target_compile_definitions(ps2run PRIVATE PS2_DIAGNOSTICS)
         # the start script for a personal test run goes next to the program

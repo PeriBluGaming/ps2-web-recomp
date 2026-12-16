@@ -6,6 +6,9 @@
 #ifdef PS2_PROFILE
 #include "profile.hpp"
 #endif
+#ifdef PS2_GAME_DLL_HOST
+#include "game_dll.hpp"
+#endif
 #ifdef PS2_UI
 #include "app/app.hpp"
 #include "app/effects.hpp"
@@ -76,6 +79,10 @@ std::filesystem::path learn_in_game_folder() {
 }
 
 int main(int argc, char **argv) {
+#ifdef PS2_GAME_DLL_HOST
+    // the game's code is built on the player's machine first (see game_dll.cpp)
+    if (argc >= 2 && !std::strcmp(argv[1], "--prepare")) return game_dll::prepare(argc, argv);
+#endif
 #ifdef PS2_UI
     // a UI build without a game on the command line starts in its main menu; after --menu only
     // --widescreen (16:9 for this run, whatever the settings say) and --play (the program's own
@@ -86,6 +93,7 @@ int main(int argc, char **argv) {
     for (int i = 2; menu && i < argc; ++i) {
         if (!std::strcmp(argv[i], "--widescreen")) menu_args.widescreen = true;
         else if (!std::strcmp(argv[i], "--play")) menu_args.play = true;
+        else if (!std::strcmp(argv[i], "--disc") && i + 1 < argc) menu_args.disc = argv[++i];
         // launchers add arguments of their own (Steam passes a lone "\" to some shortcuts): the
         // menu starts all the same
         else std::fprintf(stderr, "[app] ignoring the argument \"%s\" after --menu\n", argv[i]);

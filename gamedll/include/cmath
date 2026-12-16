@@ -1,0 +1,34 @@
+// Minimal <cmath>: sqrt and fabs become instructions; the others are calls into the C runtime
+// (ucrtbase.dll on Windows, libm through the program on Linux).
+#pragma once
+extern "C" {
+double sqrt(double); float sqrtf(float);
+double fabs(double); float fabsf(float);
+double atan2(double, double); float atan2f(float, float);
+double atan(double); float atanf(float);
+double sin(double); float sinf(float);
+double cos(double); float cosf(float);
+double exp(double); float expf(float);
+double floor(double); float floorf(float);
+double ceil(double); float ceilf(float);
+}
+namespace std {
+inline double sqrt(double x) { return __builtin_sqrt(x); }
+inline float sqrt(float x) { return __builtin_sqrtf(x); }
+inline double fabs(double x) { return __builtin_fabs(x); }
+inline float fabs(float x) { return __builtin_fabsf(x); }
+inline double atan2(double y, double x) { return ::atan2(y, x); }
+inline float atan2(float y, float x) { return ::atan2f(y, x); }
+inline double atan(double x) { return ::atan(x); }
+inline float atan(float x) { return ::atanf(x); }
+inline double sin(double x) { return ::sin(x); }
+inline float sin(float x) { return ::sinf(x); }
+inline double cos(double x) { return ::cos(x); }
+inline float cos(float x) { return ::cosf(x); }
+inline double exp(double x) { return ::exp(x); }
+inline float exp(float x) { return ::expf(x); }
+inline double floor(double x) { return __builtin_floor(x); }
+inline float floor(float x) { return __builtin_floorf(x); }
+inline double ceil(double x) { return __builtin_ceil(x); }
+inline float ceil(float x) { return __builtin_ceilf(x); }
+}

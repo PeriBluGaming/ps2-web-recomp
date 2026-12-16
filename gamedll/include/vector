@@ -1,0 +1,2 @@
+#pragma once
+// not available to translated game code (see PS2_GAME_DLL in ps2/vu_ops.hpp)

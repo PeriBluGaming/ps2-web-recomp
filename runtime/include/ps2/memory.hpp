@@ -11,11 +11,19 @@ inline constexpr std::uint32_t kRamSize = 32u << 20;
 inline constexpr std::uint32_t kScratchpadBase = 0x70000000u;
 inline constexpr std::uint32_t kScratchpadSize = 16u << 10;
 
-extern std::uint8_t g_ram[];
-extern std::uint8_t g_spr[];
+// Translated game code built as a library of its own (PS2_GAME_DLL) reaches these variables of
+// the program through its import table; everywhere else the macro is empty.
+#if defined(PS2_GAME_DLL) && defined(_WIN32)
+#define PS2_IMPORTED_DATA __declspec(dllimport)
+#else
+#define PS2_IMPORTED_DATA
+#endif
 
-extern bool g_watch_on;
-extern std::uint32_t g_watch_base, g_watch_end;
+PS2_IMPORTED_DATA extern std::uint8_t g_ram[];
+PS2_IMPORTED_DATA extern std::uint8_t g_spr[];
+
+PS2_IMPORTED_DATA extern bool g_watch_on;
+PS2_IMPORTED_DATA extern std::uint32_t g_watch_base, g_watch_end;
 void watch_hit(std::uint32_t a, std::uint32_t v, const char *via);
 void watch_span(std::uint32_t a, std::uint32_t n, const char *via);
 void init_watch();

@@ -56,6 +56,10 @@ inline std::uint32_t branch_target(std::uint32_t lo, std::uint32_t pc, std::uint
     return (pc + 8u + static_cast<std::uint32_t>(imm11) * 8u) & mask;
 }
 
+// The analysis helpers below (reachable, q_read_kind, program_key) serve the recompiler and the
+// runtime; translated game code never calls them. A game library built on the player's machine
+// (PS2_GAME_DLL, without a C++ standard library) leaves them out.
+#ifndef PS2_GAME_DLL
 inline std::vector<std::uint32_t> reachable(const std::uint8_t *code, std::uint32_t mask, std::uint32_t entry) {
     std::vector<std::uint8_t> seen((mask + 1) / 8, 0);
     std::vector<std::uint32_t> work{entry & mask}, out;
@@ -85,6 +89,7 @@ inline std::vector<std::uint32_t> reachable(const std::uint8_t *code, std::uint3
     std::sort(sorted.begin(), sorted.end());
     return sorted;
 }
+#endif
 
 struct VfUse {
     std::uint8_t reg[4] = {}, mask[4] = {}, wreg[2] = {}, wmask[2] = {};
@@ -258,6 +263,7 @@ inline bool reads_q(std::uint32_t hi) {
 
 enum QRead : std::uint8_t { kQDynamic, kQNew, kQOld };
 
+#ifndef PS2_GAME_DLL
 inline QRead q_read_kind(const std::uint8_t *code, std::uint32_t mask, std::uint32_t pc) {
     const auto load = [&](std::uint32_t a, std::uint32_t &lo, std::uint32_t &hi) {
         std::memcpy(&lo, code + (a & mask), 4);
@@ -351,6 +357,7 @@ inline std::uint64_t program_key(const std::uint8_t *code, const std::vector<std
     }
     return h;
 }
+#endif
 
 }
 

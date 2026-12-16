@@ -9,11 +9,14 @@
 //         -> Return to main menu: save the memory card and configuration, start again with --menu
 //         -> Quit: save the configuration and leave
 
+#include <string>
+
 namespace app {
 
 struct MenuArgs {
     bool widescreen = false;  // --widescreen: 16:9 for this run, whatever the settings say
     bool play = false;        // --play: start the game at once (the restart that applies a new resolution)
+    std::string disc;         // --disc <image>: the disc image a launcher hands over, chosen for this run
 };
 
 // register_generated_code() must have run. Returns the exit code; once the game started it does

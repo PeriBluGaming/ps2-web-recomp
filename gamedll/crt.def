@@ -1,0 +1,25 @@
+; Functions translated game code may call in the C runtime that ships with Windows 10 and later
+; (ucrtbase.dll); llvm-dlltool turns this list into the import library crt.lib.
+LIBRARY ucrtbase.dll
+EXPORTS
+    memcpy
+    memmove
+    memset
+    memcmp
+    sqrt
+    sqrtf
+    fabs
+    atan2
+    atan2f
+    atan
+    atanf
+    sin
+    sinf
+    cos
+    cosf
+    exp
+    expf
+    floor
+    floorf
+    ceil
+    ceilf

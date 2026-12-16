@@ -180,6 +180,10 @@ std::vector<std::string> restart_args(const App &a, bool play) {
     std::vector<std::string> args{"--menu"};
     if (a.args.widescreen) args.push_back("--widescreen");
     if (play) args.push_back("--play");
+    if (!a.args.disc.empty()) {  // the launcher's disc image, or what the player chose instead since
+        args.push_back("--disc");
+        args.push_back(a.disc_path);
+    }
     return args;
 }
 
@@ -532,10 +536,11 @@ int run_main_menu(const MenuArgs &args) {
                         ps2::files::utf8(ps2::files::native(a.storage.config_dir) / "theme" / "theme.ini")};
     info.storage = std::string(a.storage.portable ? "Portable mode: " : "User folder: ") + a.storage.config_dir;
     ps2ui::set_app_info(info);
-    if (!a.config.disc_path.empty()) {
-        a.disc_path = a.config.disc_path;
+    if (!args.disc.empty() || !a.config.disc_path.empty()) {
+        // a launcher's disc image counts for this run; the menu's own choice stays in the configuration
+        a.disc_path = args.disc.empty() ? a.config.disc_path : args.disc;
         a.report = dc::inspect(a.disc_path, a.manifest.programs);
-        std::fprintf(stderr, "[app] disc image from the configuration %s: %s\n", a.disc_path.c_str(), dc::describe(a.report, a.manifest.programs).c_str());
+        std::fprintf(stderr, "[app] disc image from %s %s: %s\n", args.disc.empty() ? "the configuration" : "the command line", a.disc_path.c_str(), dc::describe(a.report, a.manifest.programs).c_str());
     }
     // the program's CRC (from the disc, when it is there) tells patch files of another version
     find_mods(a);

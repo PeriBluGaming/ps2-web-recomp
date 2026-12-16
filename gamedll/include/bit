@@ -1,0 +1,11 @@
+#pragma once
+#include <cstdint>
+namespace std {
+template <class To, class From> constexpr To bit_cast(const From &f) noexcept { return __builtin_bit_cast(To, f); }
+constexpr int countl_zero(uint32_t x) noexcept { return x ? __builtin_clz(x) : 32; }
+constexpr int countl_zero(uint64_t x) noexcept { return x ? __builtin_clzll(x) : 64; }
+constexpr int countr_zero(uint32_t x) noexcept { return x ? __builtin_ctz(x) : 32; }
+constexpr int countr_zero(uint64_t x) noexcept { return x ? __builtin_ctzll(x) : 64; }
+constexpr int popcount(uint32_t x) noexcept { return __builtin_popcount(x); }
+constexpr int popcount(uint64_t x) noexcept { return __builtin_popcountll(x); }
+}

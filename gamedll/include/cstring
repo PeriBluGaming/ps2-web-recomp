@@ -1,0 +1,12 @@
+// Minimal <cstring>: the functions come from the C runtime (ucrtbase.dll on Windows, libc
+// through the program on Linux), and the
+// compiler usually turns small fixed-size copies into plain moves.
+#pragma once
+#include <cstdint>
+extern "C" {
+void *memcpy(void *, const void *, size_t);
+void *memmove(void *, const void *, size_t);
+void *memset(void *, int, size_t);
+int memcmp(const void *, const void *, size_t);
+}
+namespace std { using ::memcpy; using ::memmove; using ::memset; using ::memcmp; }

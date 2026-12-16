@@ -1,0 +1,15 @@
+<!-- Windows Sandbox: first start of a release folder (see test.ps1). Replace the placeholders with
+     absolute folders: {PKG} the release .zip, {GAME} disc.iso and disc/<boot program> of your own
+     disc, {IN} test.ps1 + measure.ps1 (+ mc.ps2, end.state), {OUT} an empty folder for the results. -->
+<Configuration>
+  <VGpu>Enable</VGpu>
+  <Networking>Disable</Networking>
+  <MemoryInMB>8192</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder><HostFolder>{PKG}</HostFolder><SandboxFolder>C:\Test\pkg</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>{GAME}</HostFolder><SandboxFolder>C:\Test\game</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>{IN}</HostFolder><SandboxFolder>C:\Test\in</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
+    <MappedFolder><HostFolder>{OUT}</HostFolder><SandboxFolder>C:\Test\out</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
+  </MappedFolders>
+  <LogonCommand><Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Test\in\test.ps1</Command></LogonCommand>
+</Configuration>

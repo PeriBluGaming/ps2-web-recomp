@@ -1,0 +1,15 @@
+#pragma once
+#include <cstdint>
+namespace std {
+template <class T> struct numeric_limits;
+#define PS2_LIMITS(T, lo, hi) template <> struct numeric_limits<T> { static constexpr T min() noexcept { return lo; } static constexpr T max() noexcept { return hi; } };
+PS2_LIMITS(int8_t, -128, 127)
+PS2_LIMITS(uint8_t, 0, 255)
+PS2_LIMITS(int16_t, -32768, 32767)
+PS2_LIMITS(uint16_t, 0, 65535)
+PS2_LIMITS(int32_t, -2147483647 - 1, 2147483647)
+PS2_LIMITS(uint32_t, 0u, 4294967295u)
+PS2_LIMITS(int64_t, -9223372036854775807ll - 1, 9223372036854775807ll)
+PS2_LIMITS(uint64_t, 0ull, 18446744073709551615ull)
+#undef PS2_LIMITS
+}

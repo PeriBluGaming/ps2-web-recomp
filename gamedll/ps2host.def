@@ -1,0 +1,52 @@
+; The interface translated game code uses, exported by a program built with PS2_GAME_DLL_HOST
+; (see host/game_dll.cpp). Names as the Microsoft C++ ABI decorates them.
+EXPORTS
+    ?bad_entry@ps2@@YAXAEAUCpu@1@I@Z
+    ?breakpoint@ps2@@YAXAEAUCpu@1@I@Z
+    ?call@ps2@@YAXAEAUCpu@1@II@Z
+    ?cfc1@ps2@@YAIAEAUCpu@1@I@Z
+    ?cfc2@ps2@@YAIAEAUCpu@1@I@Z
+    ?cpcond0@ps2@@YA_NAEAUCpu@1@@Z
+    ?ctc1@ps2@@YAXAEAUCpu@1@II@Z
+    ?ctc2@ps2@@YAXAEAUCpu@1@II@Z
+    ?dispatch@ps2@@YAXAEAUCpu@1@II@Z
+    ?eret@ps2@@YAIAEAUCpu@1@@Z
+    ?init_watch@ps2@@YAXXZ
+    ?interpret@vu@ps2@@YAXHI@Z
+    ?itop@vu@ps2@@YAIH@Z
+    ?kick@vu@ps2@@YAXHI@Z
+    ?mfc0@ps2@@YAIAEAUCpu@1@II@Z
+    ?mtc0@ps2@@YAXAEAUCpu@1@II@Z
+    ?preempt@ps2@@YA_NAEAUCpu@1@@Z
+    ?probe@ps2@@YAXAEAUCpu@1@I@Z
+    ?register_modules@ps2@@YAXPEBUModuleInfo@1@I@Z
+    ?register_program@ps2@@YAXPEBDPEBUUnitInfo@1@I@Z
+    ?register_programs@vu@ps2@@YAXPEBUProgram@12@I@Z
+    ?register_templates@ps2@@YAXPEBUTemplatePiece@1@III@Z
+    ?register_units@ps2@@YAXPEBUUnitInfo@1@I@Z
+    ?set_interrupts@ps2@@YAXAEAUCpu@1@_N@Z
+    ?slow_ld128@ps2@@YAXIAEATReg128@1@@Z
+    ?slow_ld16@ps2@@YAGI@Z
+    ?slow_ld32@ps2@@YAII@Z
+    ?slow_ld64@ps2@@YA_KI@Z
+    ?slow_ld8@ps2@@YAEI@Z
+    ?slow_st128@ps2@@YAXIAEBTReg128@1@@Z
+    ?slow_st16@ps2@@YAXIG@Z
+    ?slow_st32@ps2@@YAXII@Z
+    ?slow_st64@ps2@@YAXI_K@Z
+    ?slow_st8@ps2@@YAXIE@Z
+    ?stop@ps2@@YAXAEAUCpu@1@IPEBD@Z
+    ?syscall@ps2@@YAXAEAUCpu@1@I@Z
+    ?top@vu@ps2@@YAIH@Z
+    ?trap@ps2@@YAXAEAUCpu@1@I@Z
+    ?vcallms@ps2@@YAXAEAUCpu@1@I@Z
+    ?vu0_busy@ps2@@YA_NAEAUCpu@1@@Z
+    ?vu0_wait@ps2@@YAXAEAUCpu@1@@Z
+    ?watch_hit@ps2@@YAXIIPEBD@Z
+    ?watch_span@ps2@@YAXIIPEBD@Z
+    ?vu0_data@ps2@@YAPEAEXZ
+    ?g_ram@ps2@@3PAEA DATA
+    ?g_spr@ps2@@3PAEA DATA
+    ?g_watch_on@ps2@@3_NA DATA
+    ?g_watch_base@ps2@@3IA DATA
+    ?g_watch_end@ps2@@3IA DATA

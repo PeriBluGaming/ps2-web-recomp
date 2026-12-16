@@ -105,7 +105,12 @@ Storage find_storage(const std::string &game_id) {
     const std::string id = folder_name(game_id);
     const std::string exe_dir = executable_dir();
     std::error_code ec;
-    if (!exe_dir.empty() && fs::is_regular_file(ps2::files::native(join(exe_dir, "portable.txt")), ec)) {
+    if (const std::string launcher = env("RECOMPLAUNCHER_DATA"); !launcher.empty()) {
+        // started by RecompLauncher: everything the program writes belongs in the folder it names
+        s.portable = true;
+        s.config_dir = join(join(launcher, "userdata"), id);
+        s.memcard_dir = join(s.config_dir, "memcards");
+    } else if (!exe_dir.empty() && fs::is_regular_file(ps2::files::native(join(exe_dir, "portable.txt")), ec)) {
         s.portable = true;
         s.config_dir = join(join(exe_dir, "userdata"), id);
         s.memcard_dir = join(s.config_dir, "memcards");

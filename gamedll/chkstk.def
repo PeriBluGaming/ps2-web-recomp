@@ -1,0 +1,5 @@
+; __chkstk touches the stack page by page before a function with a large frame uses it;
+; ntdll.dll exports it on every 64-bit Windows.
+LIBRARY ntdll.dll
+EXPORTS
+    __chkstk
