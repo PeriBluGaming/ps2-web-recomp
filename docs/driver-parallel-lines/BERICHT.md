@@ -689,8 +689,19 @@ Geprüft ohne Fenster über den Test-Hook `PS2_CHEATS` (Spielstand, Unfallfahrt 
 Regressionen: Driver 60/0 und WWR 55/0 mit gleichen Zyklen, ctest 8/10 (`app_config` mit Tests für
 Zeiger-Codes und `restore=`), Linux 9/10 mit 7390676414 Zyklen, Linux-Driver 8847417699 Zyklen.
 
+## Spielstände der US-Version und Nachprüfung der Cheats (16.12.2026)
+
+Ein 100-%-Spielstand von der echten PS2 erschien im Spiel nicht. Die Karte selbst war in Ordnung (PCSX2-Abbild mit ECC, 8 650 752 Bytes). Der Spielstand stammt aber aus der US-Version und liegt im Ordner `BASLUS-21271SAVE`. Die PAL-Version listet nur Ordner, die mit `BESLES-54027` beginnen. Beide Versionen speichern mit gleichem Aufbau (Dateien `ProfileData`, `VEditData`, Kopfwort `0x13`, gleiche Größen), und der Inhalt nennt weder Namen noch Region.
+
+Das Skript `scripts/memcard-us-nach-pal.py` im Driver-Repository benennt deshalb nur die Ordner und die gleichnamige Datei darin um. Beide Präfixe sind gleich lang, also ändert es nur den Namen im Verzeichniseintrag und rechnet die ECC dieser Seiten neu. Die ECC-Rechnung stimmt mit 7055 von 7056 beschriebenen Seiten der Originalkarte überein. Nur Seite 1 weicht ab, und zwar schon im Abbild der echten Karte; sie wird nicht angefasst.
+
+Geprüft ohne Fenster: Unter „Load Profile“ stehen alle 23 umbenannten Stände. „SAVE“ lädt mit „Load Successful“, im Profil stehen danach 544 000 $ und die freigeschalteten Spiel-Cheats. Im Spiel geht es in der 2006er-Hälfte zu Fuß weiter.
+
+Damit ließen sich die zwei offenen Cheat-Punkte prüfen:
+- **Infinite ammo:** Dauerfeuer mit R1 über 1250 Bilder. Ohne Cheat sinkt der Vorrat bei jedem Nachladen (0500, 0400, 0300, 0200), mit Cheat bleibt er auf 9999. Das Magazin leert sich in beiden Fällen und wird nachgeladen; so verhält sich der Spiel-Cheat GUNBELT selbst.
+- **Infinite money in der 2006er-Hälfte:** Das Pausenmenü zeigt 544 000 $ ohne und 999 999 $ mit Cheat. Die Adresse im Profil gilt also in beiden Hälften.
+
 ## Offene Punkte
 
-- Cheats: Unendliche Munition ist nur im Code und nicht mit einer Waffe im Spiel geprüft. Ob die Profil-Adressen für Geld auch in der 2006er-Hälfte des Spiels gelten, ist offen.
 - Eine Mission erfolgreich abschließen, die Missionen danach und die Zwischensequenzen zwischen ihnen sind nicht geprüft; das geht nur im Spieltest. Scheitern und Neustart der ersten Fahrmission prüft der Missionstest (siehe oben).
 - 3× erreicht auf der RTX 2060 SUPER im Schnitt 49,3 fps, an dichten Stellen der Stadt 37–42 fps (siehe „Dreifache Auflösung“). Der größte Posten ist das Rastern selbst, vor allem das Abtasten der Texturen (etwa 8 ms von 19 ms). Für weitere Schritte wäre ein GPU-Profiler (z. B. Nsight Graphics) nötig, um Registerdruck und Auslastung der Shader zu sehen.
